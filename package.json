@@ -1,0 +1,19 @@
+{
+  "name": "linens-home",
+  "version": "1.0.0",
+  "description": "Linens Home – Linge de maison premium en Algérie (Full-Stack Node.js + SQLite)",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "create-admin": "node scripts/create-admin.js",
+    "test": "node scripts/test.js",
+    "test:security": "node scripts/security-test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

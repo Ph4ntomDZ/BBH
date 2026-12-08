@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" type="image/jpeg" href="/images/bbh-logo.jpg">
+<title>Mon compte · BBH LINGE DE MAISON</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/auth.css">
+</head>
+<body>
+
+<div class="anbar">Paiement à la livraison &nbsp;·&nbsp; Livraison dans les 58 wilayas</div>
+
+<header class="auth-header">
+  <a class="logo" href="/" aria-label="BBH LINGE DE MAISON">
+    <img class="logo-emblem" src="/images/bbh-logo.jpg" alt="BBH Linge de Maison">
+    <span class="logo-text"><b>BBH</b><small>LINGE DE MAISON</small></span>
+  </a>
+  <div class="auth-header-links">
+    <a class="auth-pill" href="/">Boutique</a>
+    <a class="auth-pill" href="/?checkout=1">Mon panier</a>
+    <button type="button" class="auth-pill primary" id="logoutBtn">Déconnexion</button>
+  </div>
+</header>
+
+<main class="account-main">
+  <div class="wrap">
+    <div class="account-head">
+      <div>
+        <span class="eyebrow acct-eyebrow">Espace client</span>
+        <h1 id="welcomeName">Mon compte</h1>
+      </div>
+      <div id="accountEmail" class="acct-email"></div>
+    </div>
+
+    <div class="account-tabs" id="accountTabs">
+      <button type="button" class="chip on" data-tab="orders">Mes commandes</button>
+      <button type="button" class="chip" data-tab="profile">Mon profil</button>
+      <button type="button" class="chip" data-tab="addresses">Adresses</button>
+      <button type="button" class="chip" data-tab="password">Mot de passe</button>
+    </div>
+
+    <!-- Orders -->
+    <section id="tab-orders" class="account-card">
+      <h2>Historique des commandes</h2>
+      <div id="ordersList"><p class="empty-state">Chargement…</p></div>
+    </section>
+
+    <!-- Profile -->
+    <section id="tab-profile" class="account-card is-hidden">
+      <h2>Informations personnelles</h2>
+      <div id="profileMsg"></div>
+      <form class="account-form" id="profileForm">
+        <div class="form-grid">
+          <div>
+            <label for="profName">Nom complet</label>
+            <input id="profName" required>
+          </div>
+          <div>
+            <label for="profEmail">Adresse e-mail</label>
+            <input id="profEmail" type="email" required>
+          </div>
+          <div>
+            <label for="profPhone">Téléphone</label>
+            <input id="profPhone" type="tel" required>
+          </div>
+        </div>
+        <button type="submit" class="go go-w280" id="saveProfileBtn">Enregistrer les modifications</button>
+      </form>
+    </section>
+
+    <!-- Addresses -->
+    <section id="tab-addresses" class="account-card is-hidden">
+      <h2>Adresses de livraison</h2>
+      <div id="addressesList"></div>
+      <h3 class="acct-sub-title" id="addrFormTitle">Ajouter une adresse</h3>
+      <div id="addrMsg"></div>
+      <form class="account-form" id="addressForm">
+        <input type="hidden" id="addrId">
+        <div class="form-grid">
+          <div>
+            <label for="addrName">Nom complet</label>
+            <input id="addrName" required>
+          </div>
+          <div>
+            <label for="addrPhone">Téléphone</label>
+            <input id="addrPhone" type="tel" required placeholder="0550123456">
+          </div>
+          <div>
+            <label for="addrWilaya">Wilaya</label>
+            <select id="addrWilaya" required></select>
+          </div>
+          <div>
+            <label for="addrCity">Commune / Ville</label>
+            <input id="addrCity" placeholder="Ex : Birkhadem">
+          </div>
+          <div class="full">
+            <label for="addrStreet">Adresse complète</label>
+            <input id="addrStreet" required placeholder="Rue, bâtiment, numéro…">
+          </div>
+          <div class="full">
+            <label for="addrInstr">Instructions de livraison (optionnel)</label>
+            <input id="addrInstr" placeholder="Ex : Appeler 15 min avant">
+          </div>
+          <div class="full acct-check-row">
+            <input type="checkbox" id="addrDefault">
+            <label for="addrDefault">Définir comme adresse par défaut</label>
+          </div>
+        </div>
+        <div class="acct-addr-actions">
+          <button type="submit" class="go go-w240" id="saveAddrBtn">Enregistrer l'adresse</button>
+          <button type="button" class="auth-pill is-hidden" id="cancelAddrBtn">Annuler la modification</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Password -->
+    <section id="tab-password" class="account-card is-hidden">
+      <h2>Changer le mot de passe</h2>
+      <div id="pwMsg"></div>
+      <form class="account-form pw-form-max" id="passwordForm">
+        <label for="curPw">Mot de passe actuel</label>
+        <input id="curPw" type="password" required autocomplete="current-password">
+        <label for="newPw">Nouveau mot de passe</label>
+        <input id="newPw" type="password" required autocomplete="new-password">
+        <label for="confPw">Confirmer le nouveau mot de passe</label>
+        <input id="confPw" type="password" required autocomplete="new-password">
+        <button type="submit" class="go go-w280" id="savePwBtn">Mettre à jour le mot de passe</button>
+      </form>
+    </section>
+  </div>
+</main>
+
+<!-- Order detail modal -->
+<div class="ov mid" id="orderModal">
+  <div class="info-panel" id="orderModalBody"></div>
+</div>
+
+<div class="toast-stack" id="toasts"></div>
+
+<script src="/js/api.js"></script>
+<script src="/js/account.js"></script>
+</body>
+</html>

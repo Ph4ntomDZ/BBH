@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" type="image/jpeg" href="/images/bbh-logo.jpg">
+<title>Administration · BBH LINGE DE MAISON</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/auth.css">
+<link rel="stylesheet" href="/css/account.css">
+<link rel="stylesheet" href="/css/admin.css">
+</head>
+<body class="adm-body">
+
+<header class="auth-header adm-topbar">
+  <div class="adm-brand">
+    <a class="logo" href="/admin" aria-label="BBH LINGE DE MAISON">
+      <img class="logo-emblem" src="/images/bbh-logo.jpg" alt="BBH Linge de Maison">
+      <span class="logo-text"><b>BBH</b><small>LINGE DE MAISON</small></span>
+    </a>
+    <span class="adm-env-badge">Administration</span>
+  </div>
+  <div class="auth-header-links" id="admHeaderActions">
+    <a class="auth-pill" href="/">Voir la boutique</a>
+  </div>
+</header>
+
+<!-- ADMIN LOGIN -->
+<div id="admLoginView" class="adm-login-wrap is-hidden">
+  <div class="adm-login-card">
+    <span class="eyebrow eyebrow-block">Espace sécurisé</span>
+    <h1>Administration</h1>
+    <p class="auth-sub">Connectez-vous pour gérer vos articles, commandes, clients et tarifs de livraison.</p>
+    <div id="admLoginErr" class="notice-box err is-hidden" role="alert"></div>
+    <form class="auth-form" id="admLoginForm">
+      <label for="admIdentifier">Identifiant ou e-mail</label>
+      <input id="admIdentifier" required autocomplete="username" placeholder="admin">
+      <label for="admPassword">Mot de passe</label>
+      <div class="pw-wrap">
+        <input id="admPassword" type="password" required autocomplete="current-password" placeholder="Votre mot de passe">
+        <button type="button" class="pw-toggle" id="admPwToggle">Afficher</button>
+      </div>
+      <div class="auth-actions">
+        <button type="submit" class="go" id="admLoginBtn">Accéder au tableau de bord</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ADMIN WORKSPACE -->
+<main id="admAppView" class="adm-workspace is-hidden">
+  <aside class="adm-sidebar">
+    <div class="adm-sidebar-head">
+      <span class="eyebrow">Gestion boutique</span>
+      <div id="admWho" class="adm-who"></div>
+    </div>
+
+    <nav class="adm-nav" id="admTabs" aria-label="Navigation administration">
+      <button type="button" class="adm-nav-btn on" data-tab="dashboard">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/></svg>
+        <span>Tableau de bord</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="products">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>
+        <span>Articles &amp; Stock</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="orders">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+        <span>Commandes</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="customers">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>
+        <span>Clients</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="newsletter">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+        <span>Newsletter</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="content">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>Gestion du contenu</span>
+      </button>
+      <button type="button" class="adm-nav-btn" data-tab="settings">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
+        <span>Paramètres &amp; Wilayas</span>
+      </button>
+    </nav>
+  </aside>
+
+  <div class="adm-content">
+    <div class="adm-page-head">
+      <div>
+        <span class="eyebrow" id="admPageEyebrow">Vue d’ensemble</span>
+        <h1 id="admPageTitle">Tableau de bord</h1>
+      </div>
+      <div id="admPageAction"></div>
+    </div>
+
+    <section id="sec-dashboard"></section>
+    <section id="sec-products" class="is-hidden"></section>
+    <section id="sec-orders" class="is-hidden"></section>
+    <section id="sec-customers" class="is-hidden"></section>
+    <section id="sec-newsletter" class="is-hidden"></section>
+    <section id="sec-content" class="is-hidden"></section>
+    <section id="sec-settings" class="is-hidden"></section>
+  </div>
+</main>
+
+<div class="ov mid" id="admModal">
+  <div class="panel adm-modal-panel" id="admModalBody"></div>
+</div>
+
+<div class="toast-stack" id="toasts"></div>
+
+<script src="/js/api.js"></script>
+<script src="/js/admin.js"></script>
+</body>
+</html>

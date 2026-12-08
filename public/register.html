@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" type="image/jpeg" href="/images/bbh-logo.jpg">
+<title>Créer un compte · BBH LINGE DE MAISON</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/auth.css">
+</head>
+<body class="auth-page" data-auth-mode="register">
+
+<div class="anbar">Paiement à la livraison &nbsp;·&nbsp; Livraison dans les 58 wilayas</div>
+
+<header class="auth-header">
+  <a class="logo" href="/" aria-label="BBH LINGE DE MAISON">
+    <img class="logo-emblem" src="/images/bbh-logo.jpg" alt="BBH Linge de Maison">
+    <span class="logo-text"><b>BBH</b><small>LINGE DE MAISON</small></span>
+  </a>
+  <div class="auth-header-links">
+    <a class="auth-pill" href="/">Boutique</a>
+    <a class="auth-pill primary" id="navLoginLink" href="/login">Connexion</a>
+  </div>
+</header>
+
+<main class="auth-main">
+  <!-- Visual panel -->
+  <div class="auth-visual">
+    <img src="https://images.unsplash.com/photo-1779209219001-c71bb71f6410?w=1200&q=80" alt="BBH Linge de Maison Birkhadem" loading="eager">
+    <div class="auth-visual-content">
+      <div class="eyebrow eyebrow-gold">BBH Linge de Maison · Birkhadem</div>
+      <h2>L'élégance et le confort, <em>au cœur de votre maison.</em></h2>
+      <p>Créez votre compte en quelques secondes et commandez depuis les 58 wilayas avec paiement à la livraison.</p>
+    </div>
+  </div>
+
+  <!-- Form panel -->
+  <div class="auth-form-panel">
+    <div class="auth-card">
+      <span class="eyebrow eyebrow-block-md">Espace client</span>
+      <h1>Créer un compte</h1>
+      <p class="auth-sub">Inscrivez-vous pour passer commande et gérer vos adresses de livraison.</p>
+
+      <div id="checkoutNotice" class="notice-box is-hidden">
+        Veuillez vous connecter ou créer un compte pour passer votre commande.
+      </div>
+      <div id="authError" class="notice-box err is-hidden" role="alert"></div>
+
+      <form class="auth-form" id="registerForm" novalidate>
+        <label for="full_name">Nom complet</label>
+        <input id="full_name" name="full_name" type="text" required autocomplete="name" placeholder="Ex : Amira Benali">
+
+        <label for="email">Adresse e-mail</label>
+        <input id="email" name="email" type="email" required autocomplete="email" placeholder="exemple@email.com">
+
+        <label for="phone">Numéro de téléphone (Algérie)</label>
+        <input id="phone" name="phone" type="tel" required autocomplete="tel" placeholder="Ex : 0550 123 456">
+        <div class="field-hint">Format algérien : 05, 06 ou 07 suivi de 8 chiffres.</div>
+
+        <label for="password">Mot de passe</label>
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" required autocomplete="new-password" placeholder="Minimum 8 caractères">
+          <button type="button" class="pw-toggle" data-toggle-pw="password">Afficher</button>
+        </div>
+        <div class="field-hint">Au moins 8 caractères, avec au moins une lettre et un chiffre.</div>
+
+        <label for="confirm_password">Confirmer le mot de passe</label>
+        <div class="pw-wrap">
+          <input id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password" placeholder="Répétez le mot de passe">
+          <button type="button" class="pw-toggle" data-toggle-pw="confirm_password">Afficher</button>
+        </div>
+
+        <div class="auth-actions">
+          <button type="submit" class="go" id="submitBtn">Créer mon compte</button>
+        </div>
+      </form>
+
+      <div class="auth-foot">
+        <span>Vous avez déjà un compte ?</span>
+        <a id="altAuthLink" href="/login">Se connecter</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script src="/js/auth.js"></script>
+</body>
+</html>

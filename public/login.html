@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" type="image/jpeg" href="/images/bbh-logo.jpg">
+<title>Connexion · BBH LINGE DE MAISON</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/auth.css">
+</head>
+<body class="auth-page" data-auth-mode="login">
+
+<div class="anbar">Paiement à la livraison &nbsp;·&nbsp; Livraison dans les 58 wilayas</div>
+
+<header class="auth-header">
+  <a class="logo" href="/" aria-label="BBH LINGE DE MAISON">
+    <img class="logo-emblem" src="/images/bbh-logo.jpg" alt="BBH Linge de Maison">
+    <span class="logo-text"><b>BBH</b><small>LINGE DE MAISON</small></span>
+  </a>
+  <div class="auth-header-links">
+    <a class="auth-pill" href="/">Boutique</a>
+    <a class="auth-pill primary" id="navRegisterLink" href="/register">Créer un compte</a>
+  </div>
+</header>
+
+<main class="auth-main">
+  <!-- Visual panel -->
+  <div class="auth-visual">
+    <img src="https://images.unsplash.com/photo-1631049307264-da0ec9d70304?w=1200&q=80" alt="BBH Linge de Maison Birkhadem" loading="eager">
+    <div class="auth-visual-content">
+      <div class="eyebrow eyebrow-gold">BBH Linge de Maison · Birkhadem</div>
+      <h2>L'élégance et le confort, <em>au cœur de votre maison.</em></h2>
+      <p>Rejoignez-nous et profitez de la livraison nationale dans les 58 wilayas avec paiement à la livraison.</p>
+    </div>
+  </div>
+
+  <!-- Form panel -->
+  <div class="auth-form-panel">
+    <div class="auth-card">
+      <span class="eyebrow eyebrow-block-md">Espace client</span>
+      <h1>Connexion</h1>
+      <p class="auth-sub">Accédez à votre compte pour commander et suivre vos livraisons.</p>
+
+      <div id="checkoutNotice" class="notice-box is-hidden">
+        Veuillez vous connecter ou créer un compte pour passer votre commande.
+      </div>
+      <div id="authError" class="notice-box err is-hidden" role="alert"></div>
+
+      <form class="auth-form" id="loginForm" novalidate>
+        <label for="email">Adresse e-mail</label>
+        <input id="email" name="email" type="email" required autocomplete="email" placeholder="exemple@email.com">
+
+        <label for="password">Mot de passe</label>
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Votre mot de passe">
+          <button type="button" class="pw-toggle" data-toggle-pw="password">Afficher</button>
+        </div>
+
+        <div class="auth-actions">
+          <button type="submit" class="go" id="submitBtn">Se connecter</button>
+        </div>
+      </form>
+
+      <div class="auth-foot">
+        <span>Nouveau chez BBH Linge de Maison ?</span>
+        <a id="altAuthLink" href="/register">Créer un compte</a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script src="/js/api.js"></script>
+<script src="/js/auth.js"></script>
+</body>
+</html>
