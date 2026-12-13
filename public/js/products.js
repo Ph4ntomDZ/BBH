@@ -33,15 +33,22 @@ window.LHProducts = (() => {
     return FALLBACK_BY_ID[p.id] || FALLBACK_BY_CAT[p.category || p.cat] || 'https://images.unsplash.com/photo-1616594039964-ae9021a400a0?w=700&q=80';
   }
 
+  const toInt = (v, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+
   function stockBadgeHtml(p) {
-    if (p.stock <= 0)  return '<span class="prod-badge out">Épuisé</span>';
-    if (p.isNew)       return '<span class="prod-badge">Nouveau</span>';
+    const st = toInt(p.stock);
+    if (st <= 0)  return '<span class="prod-badge out">Épuisé</span>';
+    if (p.isNew)  return '<span class="prod-badge">Nouveau</span>';
     return '';
   }
 
   function stockInfoHtml(p) {
-    if (p.stock <= 0)   return '<span class="prod-stock-out">Épuisé</span>';
-    if (p.stock <= 5)   return `<span class="prod-stock-low">Plus que ${p.stock}</span>`;
+    const st = toInt(p.stock);
+    if (st <= 0)  return '<span class="prod-stock-out">Épuisé</span>';
+    if (st <= 5)  return `<span class="prod-stock-low">Plus que ${st}</span>`;
     return '';
   }
 
@@ -149,7 +156,8 @@ window.LHProducts = (() => {
     document.title = p.name + ' · BBH Linge de Maison';
 
     const draw = () => {
-      const out = p.stock <= 0;
+      const stockNum = toInt(p.stock);
+      const out = stockNum <= 0;
       const images = Array.isArray(p.images) ? p.images.map(safeImgUrl).filter(Boolean) : [];
       const activeImg = safeImgUrl(images[selectedImgIdx] || mainImgSrc(p));
 
@@ -189,7 +197,7 @@ window.LHProducts = (() => {
             : `<div class="pd-label">Quantité</div>
                <div class="qty-ctrl mb-20">
                  <button type="button" data-d="-1" aria-label="Diminuer">−</button>
-                 <span>${qty}</span>
+                 <span>${toInt(qty, 1)}</span>
                  <button type="button" data-d="1" aria-label="Augmenter">+</button>
                </div>
                <div class="pd-actions">
@@ -203,7 +211,7 @@ window.LHProducts = (() => {
           <div class="pd-info-line">
             Livraison nationale · 58 wilayas. Échange sous 7 jours.<br>
             <span class="pd-meta-note">
-              Stock : ${out ? '0 (indisponible)' : p.stock + ' disponible(s)'}
+              Stock : ${out ? '0 (indisponible)' : stockNum + ' disponible(s)'}
               · Ajouté le ${fmtDate(p.created_at)}
               · Mis à jour le ${fmtDate(p.updated_at)}
             </span>

@@ -1,0 +1,45 @@
+#!/bin/sh
+# Pre-commit safety guard: block sensitive files, DB snapshots, backups, uploads, and secret patterns.
+
+staged_files=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged_files" ] && exit 0
+
+printf '%s\n' "$staged_files" | while IFS= read -r file; do
+  case "$file" in
+    .env|.env.example|.env.production.example)
+      if [ "$file" = ".env" ]; then
+        echo "[pre-commit BLOCKED] Refusing to commit $file" >&2
+        exit 1
+      fi
+      ;;
+    .env.*|*/.env|*/.env.*)
+      case "$file" in
+        */.env.example|*/.env.production.example) ;;
+        *)
+          echo "[pre-commit BLOCKED] Refusing to commit env file: $file" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3|*.bak|*.age|*.enc|*.pem|*.key|*.log|*.tmp|backups/*)
+      echo "[pre-commit BLOCKED] Refusing to commit database/backup/key/temp file: $file" >&2
+      exit 1
+      ;;
+    uploads/products/*|uploads/cms/*)
+      case "$file" in
+        uploads/products/.gitkeep|uploads/cms/.gitkeep) ;;
+        *)
+          echo "[pre-commit BLOCKED] Refusing to commit uploaded media file: $file" >&2
+          exit 1
+          ;;
+      esac
+      ;;
+  esac
+done || exit 1
+
+if git diff --cached -U0 | grep -E '^\+.*(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AGE-SECRET-KEY-1[0-9A-Z]{20,}|(ghp|gho|github_pat)_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,})' >/dev/null 2>&1; then
+  echo "[pre-commit BLOCKED] High-confidence secret pattern detected in staged diff." >&2
+  exit 1
+fi
+
+exit 0

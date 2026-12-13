@@ -1,6 +1,6 @@
 const { sendJson, sendError, readJsonBody, parseCookies, getClientIp } = require('../utils/http');
 const { verifyPasswordConstantTime } = require('../utils/crypto');
-const { cleanText } = require('../utils/validate');
+const { cleanText, safeNum } = require('../utils/validate');
 const { getWilayasFromDb } = require('../utils/wilayas');
 const { logSecurityEvent, maskEmail } = require('../utils/securityLog');
 const {
@@ -13,7 +13,8 @@ const {
   requireAdmin,
 } = require('../middleware/auth');
 const { verifyOrigin, verifyCsrf } = require('../middleware/csrf');
-const { adminLoginLimiter, adminAccountLimiter } = require('../middleware/rateLimit');
+const { adminLoginLimiter, adminAccountLimiter, adminUploadLimiter } = require('../middleware/rateLimit');
+const PRODUCT_ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;
 const {
   listAdminProducts,
   createProduct,
@@ -30,6 +31,15 @@ const {
   updatePromoBanner,
   deletePromoBanner,
 } = require('../services/content.service');
+
+function auditAdminAction(req, auth, action, extra = {}) {
+  logSecurityEvent('ADMIN_ACTION', {
+    adminId: auth?.admin?.id || null,
+    action,
+    ip: getClientIp(req),
+    ...extra,
+  });
+}
 
 async function handleAdminRoutes(db, req, res, pathname, searchParams) {
   if (!pathname.startsWith('/api/admin')) return false;
@@ -52,7 +62,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
 
     const body = await readJsonBody(req);
     const identifier = cleanText(body.identifier || body.email || body.username, 160);
-    const password = String(body.password || '');
+    const password = typeof body.password === 'string' ? body.password : '';
 
     if (!identifier || !password) {
       return sendError(res, 400, 'Identifiant et mot de passe requis.');
@@ -93,6 +103,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const cookies = parseCookies(req);
     deleteSessionByRawToken(db, cookies[ADMIN_COOKIE], 'admin');
     clearSessionCookie(res, ADMIN_COOKIE);
+    if (auth) auditAdminAction(req, auth, 'ADMIN_LOGOUT', { targetType: 'session', targetId: auth.admin.id });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -177,27 +188,34 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const body = await readJsonBody(req);
     const result = createProduct(db, body);
     if (result.error) return sendError(res, 400, result.error);
+    auditAdminAction(req, auth, 'PRODUCT_CREATE', { targetType: 'product', targetId: result.product.id });
     return sendJson(res, 201, { product: result.product });
   }
 
   if (pathname.startsWith('/api/admin/products/') && req.method === 'PUT') {
     const id = pathname.slice('/api/admin/products/'.length);
+    if (!PRODUCT_ID_RE.test(id)) return sendError(res, 404, 'Produit introuvable.');
     const body = await readJsonBody(req);
     const result = updateProduct(db, id, body);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'PRODUCT_UPDATE', { targetType: 'product', targetId: id });
     return sendJson(res, 200, { product: result.product });
   }
 
   if (pathname.startsWith('/api/admin/products/') && req.method === 'DELETE') {
     const id = pathname.slice('/api/admin/products/'.length);
+    if (!PRODUCT_ID_RE.test(id)) return sendError(res, 404, 'Produit introuvable.');
     const result = deleteProduct(db, id);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'PRODUCT_DELETE', { targetType: 'product', targetId: id });
     return sendJson(res, 200, { ok: true });
   }
 
   // Image upload
   if (pathname === '/api/admin/uploads' && req.method === 'POST') {
+    if (!adminUploadLimiter.check(req, res, 'admin_upload', String(auth.admin.id))) return true;
     const uploaded = await handleProductImageUpload(req);
+    auditAdminAction(req, auth, 'PRODUCT_IMAGE_UPLOAD', { targetType: 'upload', targetId: uploaded.url });
     return sendJson(res, 201, uploaded);
   }
 
@@ -241,6 +259,11 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const body = await readJsonBody(req);
     const result = updateOrderStatus(db, orderId, body.status);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'ORDER_STATUS_UPDATE', {
+      targetType: 'order',
+      targetId: orderId,
+      status: result.order.status,
+    });
     return sendJson(res, 200, { order: result.order });
   }
 
@@ -264,6 +287,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     if (!Number.isInteger(orderId) || orderId <= 0) return sendError(res, 400, 'ID de commande invalide.');
     const result = deleteOrder(db, orderId);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'ORDER_DELETE', { targetType: 'order', targetId: orderId });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -338,6 +362,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       db.prepare('DELETE FROM customers WHERE id = ?').run(custId);
     })();
 
+    auditAdminAction(req, auth, 'CUSTOMER_DELETE', { targetType: 'customer', targetId: custId });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -359,6 +384,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     if (!Number.isInteger(subId) || subId <= 0) return sendError(res, 400, 'ID abonné invalide.');
     const info = db.prepare('DELETE FROM newsletter_subscribers WHERE id = ?').run(subId);
     if (!info.changes) return sendError(res, 404, 'Abonné introuvable.');
+    auditAdminAction(req, auth, 'NEWSLETTER_SUBSCRIBER_DELETE', { targetType: 'newsletter', targetId: subId });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -368,7 +394,9 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
   }
 
   if (pathname === '/api/admin/content/upload' && req.method === 'POST') {
+    if (!adminUploadLimiter.check(req, res, 'admin_upload', String(auth.admin.id))) return true;
     const uploaded = await handleCmsImageUpload(req);
+    auditAdminAction(req, auth, 'CMS_IMAGE_UPLOAD', { targetType: 'cms_upload', targetId: uploaded.url });
     return sendJson(res, 201, uploaded);
   }
 
@@ -377,6 +405,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const body = await readJsonBody(req);
     const result = updateSiteImage(db, slotKey, body);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'CMS_SLOT_UPDATE', { targetType: 'site_image', targetId: slotKey });
     return sendJson(res, 200, { slot: result.slot });
   }
 
@@ -384,6 +413,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const slotKey = pathname.slice('/api/admin/content/images/'.length);
     const result = resetSiteImage(db, slotKey);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'CMS_SLOT_RESET', { targetType: 'site_image', targetId: slotKey });
     return sendJson(res, 200, { slot: result.slot });
   }
 
@@ -391,6 +421,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const body = await readJsonBody(req);
     const result = createPromoBanner(db, body);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'CMS_PROMO_CREATE', { targetType: 'promo_banner', targetId: result.promo.id });
     return sendJson(res, 201, { promo: result.promo });
   }
 
@@ -400,6 +431,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     const body = await readJsonBody(req);
     const result = updatePromoBanner(db, promoId, body);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'CMS_PROMO_UPDATE', { targetType: 'promo_banner', targetId: promoId });
     return sendJson(res, 200, { promo: result.promo });
   }
 
@@ -408,6 +440,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
     if (!Number.isInteger(promoId) || promoId <= 0) return sendError(res, 400, 'ID de bannière invalide.');
     const result = deletePromoBanner(db, promoId);
     if (result.error) return sendError(res, result.status || 400, result.error);
+    auditAdminAction(req, auth, 'CMS_PROMO_DELETE', { targetType: 'promo_banner', targetId: promoId });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -433,6 +466,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       'instagram_handle',
       'instagram_url',
     ];
+    const updatedKeys = [];
 
     db.transaction(() => {
       for (const k of textKeys) {
@@ -457,13 +491,19 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
             }
           }
           upsert.run(k, val);
+          updatedKeys.push(k);
         }
       }
 
-      if (body.wilaya_fees && typeof body.wilaya_fees === 'object') {
+      if (body.wilaya_fees !== undefined) {
+        if (!body.wilaya_fees || typeof body.wilaya_fees !== 'object' || Array.isArray(body.wilaya_fees)) {
+          const err = new Error('Format des tarifs de livraison invalide.');
+          err.statusCode = 400;
+          throw err;
+        }
         const cleanFees = {};
         for (let code = 1; code <= 58; code++) {
-          const val = Number(body.wilaya_fees[String(code)]);
+          const val = safeNum(body.wilaya_fees[String(code)]);
           if (!Number.isInteger(val) || val < 0 || val > 50000) {
             const err = new Error(`Tarif invalide pour la wilaya ${code}.`);
             err.statusCode = 400;
@@ -472,8 +512,14 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
           cleanFees[String(code)] = val;
         }
         upsert.run('wilaya_fees', JSON.stringify(cleanFees));
+        updatedKeys.push('wilaya_fees');
       }
     })();
+
+    auditAdminAction(req, auth, 'SETTINGS_UPDATE', {
+      targetType: 'settings',
+      targetId: updatedKeys.join(',') || 'none',
+    });
 
     const rows = db.prepare('SELECT setting_key, setting_value FROM settings').all();
     const settings = {};

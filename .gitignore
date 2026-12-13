@@ -7,3 +7,18 @@ uploads/products/*
 !uploads/products/.gitkeep
 uploads/cms/*
 !uploads/cms/.gitkeep
+
+# Additional secrets, backups, keys, logs, and temp files
+.env.*
+!.env.example
+!.env.production.example
+*.sqlite
+*.sqlite3
+*.bak
+*.age
+*.enc
+*.key
+*.pem
+backups/
+*.tmp
+*.log

@@ -8,7 +8,8 @@
     "migrate": "node scripts/migrate.js",
     "create-admin": "node scripts/create-admin.js",
     "test": "node scripts/test.js",
-    "test:security": "node scripts/security-test.js"
+    "test:security": "node scripts/security-test.js",
+    "sync:github": "node scripts/git-sync.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3"

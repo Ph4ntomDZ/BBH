@@ -3,13 +3,16 @@ const { getClientIp, sendError } = require('../utils/http');
 const { logSecurityEvent } = require('../utils/securityLog');
 
 class RateLimiter {
-  constructor({ windowMs = RATE_LIMIT_WINDOW_MS, max = 10 } = {}) {
+  constructor({ windowMs = RATE_LIMIT_WINDOW_MS, max = 10, maxEntries = 10000 } = {}) {
     this.windowMs = windowMs;
     this.max = max;
+    this.maxEntries = maxEntries;
     this.hits = new Map();
+    this.lastPruneAt = 0;
   }
 
   _prune(now) {
+    this.lastPruneAt = now;
     for (const [key, entry] of this.hits.entries()) {
       if (now >= entry.resetAt) this.hits.delete(key);
     }
@@ -17,7 +20,14 @@ class RateLimiter {
 
   _consumeKey(key, req, res, bucket) {
     const now = Date.now();
-    if (this.hits.size > 4000) this._prune(now);
+    if (this.hits.size >= this.maxEntries || (this.hits.size > 4000 && now - this.lastPruneAt >= 30_000)) {
+      this._prune(now);
+    }
+    while (this.hits.size >= this.maxEntries && !this.hits.has(key)) {
+      const oldestKey = this.hits.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.hits.delete(oldestKey);
+    }
 
     let entry = this.hits.get(key);
     if (!entry || now >= entry.resetAt) {
@@ -70,6 +80,7 @@ const newsletterLimiter = new RateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, max:
 const newsletterEmailLimiter = new RateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, max: 3 });
 const orderLimiter = new RateLimiter({ windowMs: Math.min(RATE_LIMIT_WINDOW_MS, 10 * 60 * 1000), max: 20 });
 const anonymousCartCreateLimiter = new RateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, max: 30 });
+const adminUploadLimiter = new RateLimiter({ windowMs: RATE_LIMIT_WINDOW_MS, max: 100 });
 
 module.exports = {
   RateLimiter,
@@ -83,4 +94,5 @@ module.exports = {
   newsletterEmailLimiter,
   orderLimiter,
   anonymousCartCreateLimiter,
+  adminUploadLimiter,
 };

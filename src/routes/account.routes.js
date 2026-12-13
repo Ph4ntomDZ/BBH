@@ -64,9 +64,9 @@ async function handleAccountRoutes(db, req, res, pathname) {
   if (pathname === '/api/account/password' && req.method === 'PUT') {
     if (!passwordChangeLimiter.check(req, res, 'pw_change', String(cid))) return true;
     const body = await readJsonBody(req);
-    const currentPw = String(body.current_password || '');
-    const newPw = String(body.new_password || '');
-    const confirmPw = String(body.confirm_password || '');
+    const currentPw = typeof body.current_password === 'string' ? body.current_password : '';
+    const newPw = typeof body.new_password === 'string' ? body.new_password : '';
+    const confirmPw = typeof body.confirm_password === 'string' ? body.confirm_password : '';
 
     const row = db.prepare('SELECT password_hash FROM customers WHERE id = ?').get(cid);
     if (!row || !verifyPassword(currentPw, row.password_hash)) {

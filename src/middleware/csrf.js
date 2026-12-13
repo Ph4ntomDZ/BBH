@@ -1,4 +1,4 @@
-const { APP_ORIGIN } = require('../config');
+const { APP_ORIGIN, IS_PROD } = require('../config');
 const { sendError, getClientIp } = require('../utils/http');
 const { timingSafeEqualStr } = require('../utils/crypto');
 const { logSecurityEvent } = require('../utils/securityLog');
@@ -9,7 +9,16 @@ function isAllowedOriginUrl(rawUrl, host) {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    if (APP_ORIGIN && parsed.origin === APP_ORIGIN) return true;
+    if (APP_ORIGIN) {
+      if (parsed.origin === APP_ORIGIN) return true;
+      if (IS_PROD) return false;
+      try {
+        const expected = new URL(APP_ORIGIN);
+        if (parsed.hostname.toLowerCase() === expected.hostname.toLowerCase()) {
+          return false;
+        }
+      } catch {}
+    }
     if (host && parsed.host === host) return true;
   } catch {
     return false;

@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
 const { findWilaya } = require('../utils/wilayas');
-const { cleanText, isValidDzPhone, normalizePhone } = require('../utils/validate');
+const { cleanText, isValidDzPhone, normalizePhone, safeNum } = require('../utils/validate');
 const { formatProduct } = require('./product.service');
 
 const ORDER_STATUSES = ['Nouvelle', 'Confirmée', 'Expédiée', 'Livrée', 'Annulée'];
@@ -64,11 +64,14 @@ function createOrder(db, customer, body) {
           requestedItems = body.items
             .slice(0, MAX_ORDER_ITEMS)
             .filter((x) => x && typeof x === 'object' && !Array.isArray(x))
-            .map((x) => ({
-              product_id: typeof x.product_id === 'string' ? x.product_id : '',
-              color_index: Number.isInteger(Number(x.color_index)) && Number(x.color_index) >= 0 ? Number(x.color_index) : 0,
-              quantity: Number(x.quantity),
-            }));
+            .map((x) => {
+              const rawCIdx = safeNum(x.color_index);
+              return {
+                product_id: typeof x.product_id === 'string' ? x.product_id : '',
+                color_index: Number.isInteger(rawCIdx) && rawCIdx >= 0 ? rawCIdx : 0,
+                quantity: safeNum(x.quantity),
+              };
+            });
         }
         if (!requestedItems.length) {
           const err = new Error('Votre panier est vide.');
@@ -90,7 +93,7 @@ function createOrder(db, customer, body) {
       const productTotalQty = new Map();
 
       for (const reqItem of requestedItems) {
-        const qty = Number(reqItem.quantity);
+        const qty = safeNum(reqItem.quantity);
         if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_ITEM_QTY) {
           const err = new Error('Quantité de produit invalide.');
           err.statusCode = 400;
@@ -118,7 +121,8 @@ function createOrder(db, customer, body) {
         }
         productTotalQty.set(prod.id, combinedQty);
 
-        const colorIdx = Math.max(0, Math.min(Number(reqItem.color_index) || 0, Math.max(0, prod.colors.length - 1)));
+        const rawCIdx = safeNum(reqItem.color_index);
+        const colorIdx = Math.max(0, Math.min(Number.isFinite(rawCIdx) ? Math.trunc(rawCIdx) : 0, Math.max(0, prod.colors.length - 1)));
         const selectedColor = prod.colors[colorIdx] || '';
         const lineTotal = prod.price * qty;
         subtotal += lineTotal;

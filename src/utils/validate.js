@@ -1,16 +1,33 @@
-const EMAIL_RE = /^(?!.*\.\.)[^\s@\u0000-\u001f\u007f]{1,64}@[^\s@\u0000-\u001f\u007f.-]+(?:\.[^\s@\u0000-\u001f\u007f.-]+)*\.[a-zA-Z]{2,24}$/;
+const EMAIL_RE = /^(?!.*\.\.)[a-zA-Z0-9_](?:[a-zA-Z0-9._+-]{0,62}[a-zA-Z0-9_])?@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*\.[a-zA-Z]{2,24}$/;
 // Numéros algériens : 05/06/07xxxxxxxx ou 02/03/04xxxxxxxx (9 ou 10 chiffres, +213 optionnel)
 const DZ_PHONE_RE = /^(?:\+213|00213|0)(?:[567]\d{8}|[234]\d{7,8})$/;
 
+function safeStr(val) {
+  if (typeof val === 'string') return val;
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  return '';
+}
+
+function safeNum(val) {
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    return trimmed === '' ? NaN : Number(trimmed);
+  }
+  return NaN;
+}
+
 function normalizePhone(raw) {
-  return String(raw || '').replace(/[\s.-]/g, '').trim();
+  return safeStr(raw).replace(/[\s.-]/g, '').trim();
 }
 
 function isValidEmail(email) {
   if (typeof email !== 'string') return false;
   if (/[\u0000-\u001f\u007f]/.test(email)) return false;
   const s = email.trim();
-  return s.length > 0 && s.length <= 160 && EMAIL_RE.test(s);
+  if (s.length === 0 || s.length > 160) return false;
+  if (/^[=+\-@]/.test(s) || s.includes('"')) return false;
+  return EMAIL_RE.test(s);
 }
 
 function isValidDzPhone(phone) {
@@ -29,7 +46,7 @@ function validatePassword(pw) {
 }
 
 function cleanText(val, maxLen = 255) {
-  return String(val || '').trim().slice(0, maxLen);
+  return safeStr(val).trim().slice(0, maxLen);
 }
 
 function isValidCategory(cat) {
@@ -37,6 +54,8 @@ function isValidCategory(cat) {
 }
 
 module.exports = {
+  safeStr,
+  safeNum,
   normalizePhone,
   isValidEmail,
   isValidDzPhone,

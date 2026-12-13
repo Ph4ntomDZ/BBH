@@ -1,11 +1,11 @@
 const { APP_ORIGIN } = require('../config');
-const { cleanText } = require('../utils/validate');
+const { cleanText, safeNum } = require('../utils/validate');
 const { deleteUnusedCmsUpload } = require('./upload.service');
 
 const ALLOWED_CMS_IMG_HOSTS = new Set(['images.unsplash.com']);
 
 function isSafeLocalAssetImageUrl(url) {
-  const val = String(url || '').trim();
+  const val = typeof url === 'string' ? url.trim() : '';
   if (!val || val.length > 500 || val.includes('\\')) return false;
   if (/^\/uploads\/cms\/[a-f0-9]{16,64}\.(jpg|png|webp)$/.test(val)) return true;
   if (/^\/images\/[a-z0-9._-]+\.(jpg|jpeg|png|webp|ico)$/i.test(val)) return true;
@@ -13,7 +13,7 @@ function isSafeLocalAssetImageUrl(url) {
 }
 
 function isSafeCmsImageUrl(url) {
-  const val = String(url || '').trim();
+  const val = typeof url === 'string' ? url.trim() : '';
   if (!val || val.length > 500 || val.includes('\\')) return false;
   if (/^data:/i.test(val)) return false; // Never store Base64 images in DB
   if (/^\/uploads\/cms\/[a-f0-9]{16,64}\.(jpg|png|webp)$/.test(val)) return true;
@@ -99,7 +99,7 @@ function updateSiteImage(db, slotKey, payload) {
     return { error: 'Emplacement d’image introuvable.', status: 404 };
   }
 
-  const imageUrl = String(payload.image_url || '').trim();
+  const imageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   const validImg = slotKey === 'site_logo' ? isSafeLocalAssetImageUrl(imageUrl) : isSafeCmsImageUrl(imageUrl);
   if (!validImg) {
     return { error: 'Chemin d’image invalide (utilisez le téléversement d’image local autorisé).', status: 400 };
@@ -154,7 +154,7 @@ function resetSiteImage(db, slotKey) {
 }
 
 function createPromoBanner(db, payload) {
-  const imageUrl = String(payload.image_url || '').trim();
+  const imageUrl = typeof payload.image_url === 'string' ? payload.image_url.trim() : '';
   if (!isSafeCmsImageUrl(imageUrl)) {
     return { error: 'Veuillez téléverser une image valide (JPG, PNG ou WebP).', status: 400 };
   }
@@ -163,7 +163,8 @@ function createPromoBanner(db, payload) {
   const subtitle = cleanText(payload.subtitle, 220);
   const linkUrl = sanitizeLinkUrl(payload.link_url);
   const isActive = payload.is_active === false ? 0 : 1;
-  const sortOrder = Number.isInteger(Number(payload.sort_order)) ? Number(payload.sort_order) : 0;
+  const rawOrder = safeNum(payload.sort_order);
+  const sortOrder = Number.isInteger(rawOrder) ? rawOrder : 0;
 
   const res = db
     .prepare(
@@ -183,7 +184,7 @@ function updatePromoBanner(db, promoId, payload) {
   }
 
   const imageUrl =
-    payload.image_url !== undefined ? String(payload.image_url || '').trim() : existing.image_url;
+    payload.image_url !== undefined ? (typeof payload.image_url === 'string' ? payload.image_url.trim() : '') : existing.image_url;
   if (!isSafeCmsImageUrl(imageUrl)) {
     return { error: 'Chemin d’image invalide.', status: 400 };
   }
@@ -192,9 +193,10 @@ function updatePromoBanner(db, promoId, payload) {
   const subtitle = payload.subtitle !== undefined ? cleanText(payload.subtitle, 220) : existing.subtitle;
   const linkUrl = payload.link_url !== undefined ? sanitizeLinkUrl(payload.link_url) : existing.link_url;
   const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
+  const rawOrder = payload.sort_order !== undefined ? safeNum(payload.sort_order) : existing.sort_order;
   const sortOrder =
-    payload.sort_order !== undefined && Number.isInteger(Number(payload.sort_order))
-      ? Number(payload.sort_order)
+    payload.sort_order !== undefined && Number.isInteger(rawOrder)
+      ? rawOrder
       : existing.sort_order;
 
   const previousUrl = existing.image_url;

@@ -51,6 +51,7 @@ function inspectPng(buf) {
     const chunkType = buf.subarray(offset + 4, offset + 8).toString('ascii');
     if (chunkType === 'IDAT') hasIdat = true;
     if (chunkType === 'IEND') {
+      if (chunkLen !== 0 || buf.length - (offset + 12) > 64) return null;
       hasIend = true;
       break;
     }

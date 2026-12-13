@@ -1,4 +1,4 @@
-const { SESSION_TTL_HOURS } = require('../config');
+const { SESSION_TTL_HOURS, ADMIN_SESSION_TTL_HOURS } = require('../config');
 const { parseCookies, serializeCookie, appendSetCookie, sendError } = require('../utils/http');
 const { generateToken, hashToken } = require('../utils/crypto');
 
@@ -6,6 +6,10 @@ const CUSTOMER_COOKIE = 'lh_session';
 const ADMIN_COOKIE = 'lh_admin_session';
 const VISITOR_CART_COOKIE = 'lh_cart_token';
 const TOKEN_HEX_RE = /^[a-f0-9]{32,128}$/;
+
+function getSessionTtlHours(userType) {
+  return userType === 'admin' ? ADMIN_SESSION_TTL_HOURS : SESSION_TTL_HOURS;
+}
 
 function pruneExpiredSessions(db) {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date().toISOString());
@@ -16,7 +20,8 @@ function createSession(db, userId, userType) {
   const rawToken = generateToken(32);
   const tokenHash = hashToken(rawToken);
   const csrfToken = generateToken(24);
-  const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+  const ttlHours = getSessionTtlHours(userType);
+  const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000).toISOString();
 
   db.prepare(`
     INSERT INTO sessions (user_id, user_type, session_token_hash, csrf_token, expires_at)
@@ -45,12 +50,13 @@ function rotateSession(db, req, cookieName, userId, userType) {
 }
 
 function setSessionCookie(res, cookieName, rawToken) {
+  const ttlHours = cookieName === ADMIN_COOKIE ? ADMIN_SESSION_TTL_HOURS : SESSION_TTL_HOURS;
   appendSetCookie(
     res,
     serializeCookie(cookieName, rawToken, {
       httpOnly: true,
       sameSite: 'Lax',
-      maxAge: SESSION_TTL_HOURS * 3600,
+      maxAge: ttlHours * 3600,
     })
   );
 }

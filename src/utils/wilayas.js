@@ -1,3 +1,4 @@
+const { safeNum } = require('./validate');
 const TIER_FEES = [400, 500, 700, 900, 1200];
 
 const RAW_WILAYAS =
@@ -33,7 +34,7 @@ function getWilayasFromDb(db) {
 
 function findWilaya(db, codeOrLabel) {
   const list = getWilayasFromDb(db);
-  const num = Number(codeOrLabel);
+  const num = safeNum(codeOrLabel);
   if (Number.isInteger(num) && num >= 1 && num <= 58) {
     return list.find((w) => w.code === num) || null;
   }

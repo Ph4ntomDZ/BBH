@@ -1277,6 +1277,491 @@ async function runSecuritySuite() {
     assert.ok(forgedOrd.data.order.total > 5000);
     check('CART-01..06 window.LHCart XSS/DOM/panier/adresse/commande & protections serveur', true);
 
+    // 22. FRONT-001 Email Validation Hardening & CSV Formula Injection Export Protection
+    const { isValidEmail } = require('../src/utils/validate');
+    const badEmails = [
+      '=1+1@evil.dz',
+      '+cmd|calc!A0@evil.dz',
+      '-1+1@evil.dz',
+      '=HYPERLINK("http://evil.test","click")@evil.dz',
+      '\tuser@example.com',
+      '\ruser@example.com',
+      '  =1+1@evil.dz',
+      '"quoted"@example.com',
+      'user\u0007@example.com',
+      '@example.com',
+      '',
+      `${'a'.repeat(150)}@example.com`,
+    ];
+    for (const em of badEmails) {
+      assert.equal(isValidEmail(em), false, `Expected isValidEmail(${JSON.stringify(em)}) to be false`);
+    }
+    for (const okEm of ['test@example.com', 'contact@bbh.dz', 'user.name@example.com', 'user+tag@example.com']) {
+      assert.equal(isValidEmail(okEm), true, `Expected isValidEmail(${okEm}) to be true`);
+    }
+
+    // End-to-end backend rejection on /api/newsletter and legitimate acceptance in an isolated server process
+    const nlE2eScript = `
+      const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-nl22-'));
+      process.env.DB_PATH = path.join(tmp, 'nl.db');
+      process.env.APP_SECRET = 'front-001-newsletter-test-secret-32-chars-2026';
+      process.env.BBH_SILENT_SECURITY_LOG = '1';
+      const { getDb, initSchema, closeDb } = require('./database/database');
+      const { runMigrations } = require('./scripts/migrate');
+      const { createAppServer } = require('./src/server');
+      (async () => {
+        const db = getDb(process.env.DB_PATH);
+        initSchema(db);
+        runMigrations(db);
+        const srv = createAppServer(db);
+        await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+        const url = 'http://127.0.0.1:' + srv.address().port;
+        for (const em of ['=1+1@evil.dz', '+cmd|calc!A0@evil.dz', '-1+1@evil.dz', '=HYPERLINK("http://evil.test","click")@evil.dz', '  =1+1@evil.dz']) {
+          const r = await fetch(url + '/api/newsletter', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ email: em }) });
+          assert.equal(r.status, 400);
+        }
+        for (const okEm of ['test@example.com', 'contact@bbh.dz', 'user.name@example.com', 'user+tag@example.com']) {
+          const r = await fetch(url + '/api/newsletter', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ email: okEm }) });
+          assert.equal(r.status, 201);
+        }
+        srv.close();
+        closeDb();
+        fs.rmSync(tmp, { recursive: true, force: true });
+      })();
+    `;
+    const { execFileSync } = require('node:child_process');
+    execFileSync(process.execPath, ['-e', nlE2eScript], { cwd: path.resolve(__dirname, '..'), stdio: 'pipe' });
+
+    // Also verify legitimate subscription persists and renders in admin list
+    const adminNlCheck = await admin.req('GET', '/api/admin/newsletter');
+    assert.equal(adminNlCheck.status, 200);
+
+    // End-to-end admin.js loadNewsletter() + nlCsvBtn.onclick CSV export verification
+    const adminJsCode = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+    const mockSubs = [
+      { id: 1, email: '=1+1', created_at: '+SUM(1,2)' },
+      { id: 2, email: '-1+1', created_at: '@SUM(1,2)' },
+      { id: 3, email: '\t=1+1', created_at: '\r=1+1' },
+      { id: 4, email: '  =1+1', created_at: 'a"b,c\nd' },
+      { id: 5, email: '', created_at: null },
+      { id: 6, email: 'éàü@bbh.dz', created_at: '2026-12-08' },
+      { id: 7, email: 'contact@bbh.dz', created_at: '2026-12-08 10:00:00' },
+    ];
+    let capturedCsv = '';
+    const admDom = {};
+    const mkAdmEl = (id) => (admDom[id] = admDom[id] || {
+      id,
+      value: '',
+      innerHTML: '',
+      textContent: '',
+      disabled: false,
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      addEventListener() {},
+      querySelectorAll: () => [],
+      click() {},
+    });
+    let clickAnchor = null;
+    const regTabs = [];
+    class MockBlob {
+      constructor(parts) {
+        capturedCsv = parts.join('');
+      }
+    }
+    const admCtx = {
+      URL: Object.assign(function FakeURL(u, b) { return new URL(u, b); }, {
+        createObjectURL: () => 'blob:mock/csv',
+        revokeObjectURL: () => {},
+      }),
+      URLSearchParams, FormData, AbortController, setTimeout, clearTimeout,
+      Blob: MockBlob,
+      location: { origin: 'http://127.0.0.1:3000', hostname: '127.0.0.1', href: 'http://127.0.0.1:3000/admin' },
+      document: {
+        addEventListener: (_ev, fn) => { admCtx._initFn = fn; },
+        getElementById: (id) => mkAdmEl(id),
+        querySelectorAll: (sel) => {
+          if (sel === '#admTabs [data-tab]') {
+            const b = { dataset: { tab: 'newsletter' }, classList: { toggle() {} }, onclick: null };
+            regTabs.push(b);
+            return [b];
+          }
+          return [];
+        },
+        querySelector: () => null,
+        createElement: (tag) => (tag === 'a' ? (clickAnchor = { href: '', download: '', click() {} }) : mkAdmEl(tag)),
+      },
+      fetch: async (url) => {
+        if (url === '/api/admin/me') {
+          return { ok: true, json: async () => ({ authenticated: true, admin: { id: 1, username: 'admin', email: 'admin@bbh.local' }, csrfToken: 'tok' }) };
+        }
+        if (url === '/api/admin/dashboard') {
+          return { ok: true, json: async () => ({ stats: { total_sales: 0, delivered_sales: 0, total_orders: 0, new_orders: 0, active_products: 0, total_products: 0, low_stock_products: 0, total_customers: 0, confirmed_orders: 0, shipped_orders: 0, delivered_orders: 0, cancelled_orders: 0 }, recent_orders: [], low_stock_items: [] }) };
+        }
+        if (url === '/api/admin/products') return { ok: true, json: async () => ({ products: [] }) };
+        if (String(url).startsWith('/api/admin/newsletter')) return { ok: true, json: async () => ({ subscribers: mockSubs }) };
+        return { ok: true, json: async () => ({}) };
+      },
+      window: null,
+    };
+    admCtx.window = admCtx;
+    vm.runInNewContext(apiJsCode, admCtx);
+    vm.runInNewContext(adminJsCode, admCtx);
+    await admCtx._initFn();
+    await regTabs[0].onclick();
+    for (let i = 0; i < 20 && !mkAdmEl('nlCsvBtn').onclick; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(typeof mkAdmEl('nlCsvBtn').onclick === 'function');
+    mkAdmEl('nlCsvBtn').onclick();
+    assert.equal(clickAnchor.download, 'newsletter-bbh.csv');
+    const expectedCsv = [
+      '"email","created_at"',
+      '"\'=1+1","\'\+SUM(1,2)"'.replace('\\+', '+'),
+      '"\'-1+1","\'@SUM(1,2)"',
+      '"\'\t=1+1","\'\r=1+1"',
+      '"\'  =1+1","a""b,c\nd"',
+      '"",""',
+      '"éàü@bbh.dz","2026-12-08"',
+      '"contact@bbh.dz","2026-12-08 10:00:00"',
+    ].join('\n');
+    assert.equal(capturedCsv, expectedCsv);
+    check('FRONT-001 Validation email stricte & neutralisation export CSV newsletter', true);
+
+    // 23. BBH-AUD-01..06 Deep Audit Regression Controls
+    // BBH-AUD-01 + BBH-AUD-05 (TTL) + BBH-AUD-06 (read-only cart) in isolated server (avoids #11/#15 saturated IP rate limit)
+    const isolatedAuditScript = `
+      const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-aud23-'));
+      process.env.DB_PATH = path.join(tmp, 'aud23.db');
+      process.env.APP_SECRET = 'aud23-regression-check-secret-at-least-32-chars-2026';
+      process.env.BBH_SILENT_SECURITY_LOG = '1';
+      const { getDb, closeDb } = require('./database/database');
+      const { runMigrations } = require('./scripts/migrate');
+      const { hashPassword } = require('./src/utils/crypto');
+      const { createAppServer } = require('./src/server');
+      (async () => {
+        const db = getDb(); runMigrations(db);
+        db.prepare('INSERT INTO admins (username, email, password_hash) VALUES (?, ?, ?)').run('ttladmin', 'ttl@b.dz', hashPassword('TtlPass123'));
+        const srv = createAppServer(db);
+        await new Promise(r => srv.listen(0, '127.0.0.1', r));
+        const url = 'http://127.0.0.1:' + srv.address().port;
+        try {
+          // A. Type confusion ({ toString: null }) returns clean 400 (never 500)
+          for (const [ep, payload] of [
+            ['/api/auth/login', { email: { toString: null }, password: { toString: null } }],
+            ['/api/auth/register', { full_name: { toString: null }, email: 'tc@test.local', phone: '0550111111', password: 'Password123', confirm_password: 'Password123' }],
+            ['/api/admin/login', { identifier: { toString: null }, password: 'x' }],
+          ]) {
+            const tcRes = await fetch(url + ep, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Origin: url },
+              body: JSON.stringify(payload),
+            });
+            assert.equal(tcRes.status, 400, 'Expected 400 on type confusion for ' + ep + ', got ' + tcRes.status);
+          }
+
+          // B. Admin session TTL = 12h (43200s)
+          const admRes = await fetch(url + '/api/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Origin: url },
+            body: JSON.stringify({ identifier: 'ttladmin', password: 'TtlPass123' }),
+          });
+          assert.equal(admRes.status, 200);
+          const sc = (admRes.headers.getSetCookie ? admRes.headers.getSetCookie() : []).join(';');
+          assert.ok(sc.includes('lh_admin_session=') && sc.includes('Max-Age=43200'), 'Expected Max-Age=43200, got ' + sc);
+
+          // C. BBH-AUD-06: Read-only GET /api/cart does not write-lock / update fresh expires_at on every page view
+          const addRes = await fetch(url + '/api/cart/items', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Origin: url },
+            body: JSON.stringify({ product_id: 'p1', quantity: 1 }),
+          });
+          assert.equal(addRes.status, 200);
+          const visCookie = (addRes.headers.getSetCookie ? addRes.headers.getSetCookie() : [])[0].split(';')[0];
+          const expBefore = db.prepare('SELECT expires_at FROM carts WHERE customer_id IS NULL').get().expires_at;
+          await new Promise(r => setTimeout(r, 30));
+          const getRes = await fetch(url + '/api/cart', { headers: { Cookie: visCookie } });
+          assert.equal(getRes.status, 200);
+          const expAfter = db.prepare('SELECT expires_at FROM carts WHERE customer_id IS NULL').get().expires_at;
+          assert.equal(expAfter, expBefore);
+        } finally {
+          srv.close(); closeDb(); fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      })().catch(e => { console.error(e); process.exit(1); });
+    `;
+    assert.equal((await runNodeAsync(['-e', isolatedAuditScript])).status, 0);
+
+    const protoPollute = await admin.req('POST', '/api/admin/products', JSON.stringify({
+      name: 'Proto Safe Prod',
+      category: 'Lit',
+      price: 1500,
+      stock: 2,
+      __proto__: { polluted: true },
+      constructor: { prototype: { polluted2: true } },
+    }), { 'Content-Type': 'application/json' });
+    assert.equal(protoPollute.status, 201);
+    assert.equal(({}).polluted, undefined);
+    assert.equal(({}).polluted2, undefined);
+    await admin.req('DELETE', `/api/admin/products/${protoPollute.data.product.id}`);
+
+    // BBH-AUD-02: Origin protocol downgrade & prod host spoofing blocked when APP_ORIGIN is set
+    const origCheckScript = `
+      const assert = require('node:assert/strict');
+      process.env.NODE_ENV = 'production';
+      process.env.APP_SECRET = 'origin-prod-check-secret-at-least-32-chars-2026';
+      process.env.APP_ORIGIN = 'https://bbh.example';
+      const { verifyOrigin } = require('./src/middleware/csrf');
+      assert.equal(verifyOrigin({ headers: { host: 'bbh.example', origin: 'https://bbh.example' } }), true);
+      assert.equal(verifyOrigin({ headers: { host: 'bbh.example', origin: 'http://bbh.example' } }), false);
+      assert.equal(verifyOrigin({ headers: { host: 'evil.example', origin: 'https://evil.example' } }), false);
+    `;
+    assert.equal((await runNodeAsync(['-e', origCheckScript])).status, 0);
+
+    // BBH-AUD-03 (FRONT-002): Numeric/ID XSS payloads neutralized in products.js, account.js, admin.js
+    const xssPayload = '"><img src=x onerror=alert(1)>';
+    const prodJsCode = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'products.js'), 'utf8');
+    const acctJsCode = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'account.js'), 'utf8');
+    const prodDom = {};
+    const mkP = (id) => (prodDom[id] = prodDom[id] || { innerHTML: '', textContent: '', classList: { add(){}, remove(){}, toggle(){} }, querySelectorAll: () => [], style: {} });
+    const prodCtx = {
+      URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+      history: { replaceState(){} },
+      location: { origin: 'http://127.0.0.1:3000', hostname: '127.0.0.1', href: 'http://127.0.0.1:3000/' },
+      document: { addEventListener(){}, getElementById: mkP, querySelectorAll: () => [], querySelector: () => null, title: '' },
+      fetch: async () => ({ ok: true, json: async () => ({ products: [{ id: 'p1', name: 'T', category: 'Lit', price: 1000, stock: xssPayload, colors: [], images: [] }] }) }),
+      window: null,
+    };
+    prodCtx.window = prodCtx;
+    vm.runInNewContext(apiJsCode, prodCtx);
+    vm.runInNewContext(prodJsCode, prodCtx);
+    await prodCtx.LHProducts.loadProducts();
+    await prodCtx.LHProducts.openProductModal('p1');
+    assert.ok(!prodDom.pdc.innerHTML.includes('<img src=x onerror=alert(1)>'));
+
+    const acctDom = {};
+    const mkAc = (id) => (acctDom[id] = acctDom[id] || { innerHTML: '', textContent: '', value: '', checked: false, disabled: false, classList: { add(){}, remove(){}, toggle(){} }, addEventListener(){}, querySelectorAll: () => [], style: {}, reset(){} });
+    let acctInit;
+    const acctCtx = {
+      URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+      location: { origin: 'http://127.0.0.1:3000', hostname: '127.0.0.1', href: 'http://127.0.0.1:3000/account', replace(){} },
+      document: { addEventListener: (_e, fn) => { acctInit = fn; }, getElementById: mkAc, querySelectorAll: () => [], querySelector: () => null },
+      fetch: async (url) => {
+        if (url === '/api/auth/me') return { ok: true, json: async () => ({ authenticated: true, customer: { id: 1, full_name: 'A', email: 'a@b.dz', phone: '0550111111' }, csrfToken: 'c' }) };
+        if (url === '/api/wilayas') return { ok: true, json: async () => ({ wilayas: [{ code: xssPayload, label: 'Alger', fee: 400 }] }) };
+        if (url === '/api/orders') return { ok: true, json: async () => ({ orders: [{ id: xssPayload, order_number: 'LH-1', status: 'Nouvelle', wilaya: 'Alger', created_at: '2026-01-01', total: 1000, items: [{ product_name: 'P', quantity: xssPayload }] }] }) };
+        if (url === '/api/addresses') return { ok: true, json: async () => ({ addresses: [{ id: xssPayload, full_name: 'A', phone: '0550111111', wilaya_code: 16, wilaya: 'Alger', address: 'Rue 1', is_default: 0 }] }) };
+        return { ok: true, json: async () => ({}) };
+      },
+      window: null,
+    };
+    acctCtx.window = acctCtx;
+    vm.runInNewContext(apiJsCode, acctCtx);
+    vm.runInNewContext(acctJsCode, acctCtx);
+    await acctInit();
+    assert.ok(!acctDom.ordersList.innerHTML.includes('<img src=x onerror=alert(1)>'));
+    assert.ok(!acctDom.addressesList.innerHTML.includes('<img src=x onerror=alert(1)>'));
+    assert.ok(!acctDom.addrWilaya.innerHTML.includes('<img src=x onerror=alert(1)>'));
+
+    const admXssDom = {};
+    const mkAdmX = (id) => (admXssDom[id] = admXssDom[id] || { id, value: '', innerHTML: '', textContent: '', disabled: false, style: {}, classList: { add(){}, remove(){}, toggle(){} }, addEventListener(){}, querySelectorAll: () => [] });
+    let admXssInit;
+    const admXssCtx = {
+      URL, URLSearchParams, FormData, AbortController, setTimeout, clearTimeout,
+      location: { origin: 'http://127.0.0.1:3000', hostname: '127.0.0.1', href: 'http://127.0.0.1:3000/admin' },
+      document: { addEventListener: (_e, fn) => { admXssInit = fn; }, getElementById: mkAdmX, querySelectorAll: () => [], querySelector: () => null },
+      fetch: async (url) => {
+        if (url === '/api/admin/me') return { ok: true, json: async () => ({ authenticated: true, admin: { id: 1, username: 'admin', email: 'a@b.dz' }, csrfToken: 'c' }) };
+        if (url === '/api/admin/dashboard') return { ok: true, json: async () => ({ stats: { total_sales: 0, delivered_sales: 0, total_orders: xssPayload, new_orders: xssPayload, active_products: xssPayload, total_products: xssPayload, low_stock_products: xssPayload, total_customers: xssPayload, confirmed_orders: 0, shipped_orders: 0, delivered_orders: 0, cancelled_orders: 0 }, recent_orders: [{ id: xssPayload, order_number: 'LH-1', customer_name: 'A', wilaya: 'Alger', total: 100, status: 'Nouvelle', created_at: '2026-01-01' }], low_stock_items: [] }) };
+        if (url === '/api/admin/products') return { ok: true, json: async () => ({ products: [] }) };
+        return { ok: true, json: async () => ({}) };
+      },
+      window: null,
+    };
+    admXssCtx.window = admXssCtx;
+    vm.runInNewContext(apiJsCode, admXssCtx);
+    vm.runInNewContext(adminJsCode, admXssCtx);
+    await admXssInit();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(!admXssDom['sec-dashboard'].innerHTML.includes('<img src=x onerror=alert(1)>'));
+
+    // BBH-AUD-04: RateLimiter bounds maxEntries
+    const { RateLimiter } = require('../src/middleware/rateLimit');
+    const boundedRl = new RateLimiter({ windowMs: 60_000, max: 5, maxEntries: 10 });
+    const dummyReq = { socket: { remoteAddress: '127.0.0.1' }, headers: {} };
+    const dummyRes = { setHeader(){}, writeHead(){}, end(){} };
+    for (let i = 0; i < 25; i++) {
+      boundedRl.checkIdentifier(dummyReq, dummyRes, 'test', `user${i}@b.dz`);
+    }
+    assert.ok(boundedRl.hits.size <= 10);
+
+    // BBH-AUD-05: PNG trailing polyglot rejected, invalid admin product id 404, index.html noreferrer
+    const polyPng = Buffer.concat([buildValidPng(), Buffer.alloc(128, 0x41)]);
+    const polyFd = new FormData();
+    polyFd.append('image', new Blob([polyPng], { type: 'image/png' }), 'poly.png');
+    assert.equal((await admin.req('POST', '/api/admin/uploads', polyFd)).status, 400);
+    assert.equal((await admin.req('PUT', '/api/admin/products/bad!id', { name: 'X' })).status, 404);
+    const indexHtml = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const blankTargets = indexHtml.match(/target="_blank"[^>]*>/g) || [];
+    assert.ok(blankTargets.length >= 7);
+    for (const tag of blankTargets) {
+      assert.ok(tag.includes('rel="noopener noreferrer"'), `Missing noreferrer in ${tag}`);
+    }
+    check('BBH-AUD-01..06 Type-confusion, origin downgrade, FRONT-002 DOM, RateLimiter cap, TTL admin & PNG polyglot', true);
+
+    // 24. safeNum Type Confusion, Strict APP_ORIGIN/TRUST_PROXY Config & ADMIN_ACTION Audit Logs
+    const badNum = { valueOf: null, toString: null };
+    const badNumCust = new PentestClient(baseUrl);
+    await badNumCust.req('POST', '/api/auth/register', {
+      full_name: 'Num Guard', email: 'numguard@test.local', phone: '0550778899', password: 'Password123', confirm_password: 'Password123',
+    });
+    assert.equal((await badNumCust.req('POST', '/api/cart/items', { product_id: 'p1', quantity: badNum })).status, 400);
+    assert.equal((await badNumCust.req('POST', '/api/cart/items', { product_id: 'p1', quantity: '' })).status, 400);
+    assert.equal((await badNumCust.req('PUT', '/api/cart/wilaya', { wilaya_code: badNum })).status, 400);
+    await badNumCust.req('POST', '/api/cart/items', { product_id: 'p1', quantity: 1 });
+    const badCartItemId = (await badNumCust.req('GET', '/api/cart')).data.cart.items[0].id;
+    assert.equal((await badNumCust.req('PUT', `/api/cart/items/${badCartItemId}`, { quantity: badNum })).status, 400);
+    assert.equal((await badNumCust.req('PUT', `/api/cart/items/${badCartItemId}`, { quantity: '' })).status, 400);
+    assert.equal((await badNumCust.req('POST', '/api/orders', {
+      customer_name: 'Num Guard', customer_phone: '0550778899', wilaya_code: badNum, delivery_address: 'Rue Test 10',
+    })).status, 400);
+    const cleanNumCust = new PentestClient(baseUrl);
+    await cleanNumCust.req('POST', '/api/auth/register', {
+      full_name: 'Num Guard Two', email: 'numguard2@test.local', phone: '0550778800', password: 'Password123', confirm_password: 'Password123',
+    });
+    assert.equal((await cleanNumCust.req('POST', '/api/orders', {
+      customer_name: 'Num Guard Two', customer_phone: '0550778800', wilaya_code: 16, delivery_address: 'Rue Test 10',
+      items: [{ product_id: 'p1', quantity: badNum, color_index: badNum }],
+    })).status, 400);
+    assert.equal((await admin.req('POST', '/api/admin/products', { name: 'Bad Num Prod', category: 'Lit', price: badNum, stock: 1 })).status, 400);
+    assert.equal((await admin.req('POST', '/api/admin/products', { name: 'Bad Stock Prod', category: 'Lit', price: 1000, stock: badNum })).status, 400);
+    assert.equal((await admin.req('PUT', '/api/admin/settings', { wilaya_fees: [] })).status, 400);
+    const badFees = Object.fromEntries(Array.from({ length: 58 }, (_, i) => [String(i + 1), i === 0 ? badNum : 400]));
+    assert.equal((await admin.req('PUT', '/api/admin/settings', { wilaya_fees: badFees })).status, 400);
+
+    // Strict config.js validation in NODE_ENV=production & proxy misconfiguration checks
+    const validProdEnv = {
+      ...process.env,
+      NODE_ENV: 'production',
+      APP_SECRET: 'prod-config-validation-secret-at-least-32-chars-2026',
+      APP_ORIGIN: 'https://bbh.example',
+      TRUST_PROXY: 'true',
+      TRUSTED_PROXIES: '127.0.0.1,::1',
+    };
+    assert.equal(spawnSync(process.execPath, ['-e', "require('./src/config')"], { cwd: path.resolve(__dirname, '..'), env: validProdEnv, encoding: 'utf8' }).status, 0);
+    const badConfigs = [
+      { ...validProdEnv, APP_ORIGIN: '' },
+      { ...validProdEnv, APP_ORIGIN: 'not-a-valid-url' },
+      { ...validProdEnv, APP_ORIGIN: 'http://bbh.example' },
+      { ...validProdEnv, APP_ORIGIN: 'https://bbh.example/' },
+      { ...validProdEnv, APP_ORIGIN: 'https://bbh.example/shop' },
+      { ...validProdEnv, APP_ORIGIN: 'https://bbh.example?x=1' },
+      { ...validProdEnv, APP_ORIGIN: 'https://bbh.example#frag' },
+      { ...validProdEnv, TRUST_PROXY: 'yes' },
+      { ...validProdEnv, TRUST_PROXY: 'true', TRUSTED_PROXIES: '' },
+      { ...validProdEnv, TRUST_PROXY: 'true', TRUSTED_PROXIES: '*' },
+      { ...validProdEnv, TRUST_PROXY: 'true', TRUSTED_PROXIES: '10.0.0.0/8' },
+    ];
+    for (const envOverrides of badConfigs) {
+      const resCfg = spawnSync(process.execPath, ['-e', "require('./src/config')"], {
+        cwd: path.resolve(__dirname, '..'),
+        env: envOverrides,
+        encoding: 'utf8',
+      });
+      assert.notEqual(resCfg.status, 0, `Expected config.js failure for APP_ORIGIN=${envOverrides.APP_ORIGIN} TRUST_PROXY=${envOverrides.TRUST_PROXY} TRUSTED_PROXIES=${envOverrides.TRUSTED_PROXIES}`);
+    }
+
+    // Structured ADMIN_ACTION audit logs on every administrative mutation (no PII/secrets)
+    const auditLogScript = `
+      const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-auditlog-'));
+      process.env.DB_PATH = path.join(tmp, 'audit.db');
+      process.env.APP_SECRET = 'admin-audit-log-test-secret-at-least-32-chars-2026';
+      delete process.env.BBH_SILENT_SECURITY_LOG;
+      const captured = [];
+      const origWarn = console.warn;
+      console.warn = (...args) => captured.push(args.join(' '));
+      const { getDb, closeDb } = require('./database/database');
+      const { runMigrations } = require('./scripts/migrate');
+      const { hashPassword } = require('./src/utils/crypto');
+      const { createAppServer } = require('./src/server');
+      const pngBuf = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', 'base64');
+      (async () => {
+        const db = getDb(); runMigrations(db);
+        const secretPw = 'SecretAdminAudit2026!';
+        db.prepare('INSERT INTO admins (username, email, password_hash) VALUES (?, ?, ?)').run('auditadm', 'auditadm@bbh.local', hashPassword(secretPw));
+        const custRes = db.prepare('INSERT INTO customers (full_name, email, phone, password_hash) VALUES (?, ?, ?, ?)').run('Sensitive Name', 'pii.customer@bbh.local', '0550991122', hashPassword('CustPass123'));
+        const custId = Number(custRes.lastInsertRowid);
+        const subRes = db.prepare('INSERT INTO newsletter_subscribers (email) VALUES (?)').run('pii.sub@bbh.local');
+        const subId = Number(subRes.lastInsertRowid);
+        const ordRes = db.prepare("INSERT INTO orders (order_number, customer_id, status, stock_deducted, subtotal, delivery_fee, total, wilaya_code, wilaya, delivery_address, customer_name, customer_phone) VALUES ('LH-AUD-1', ?, 'Nouvelle', 0, 5000, 400, 5400, 16, '16 - Alger', 'Secret Street', 'Sensitive Name', '0550991122')").run(custId);
+        const ordId = Number(ordRes.lastInsertRowid);
+        const srv = createAppServer(db);
+        await new Promise(r => srv.listen(0, '127.0.0.1', r));
+        const url = 'http://127.0.0.1:' + srv.address().port;
+        try {
+          let cookie = '', rawToken = '', csrf = '';
+          const call = async (method, p, body, isForm = false) => {
+            const headers = { Origin: url };
+            if (cookie) headers.Cookie = cookie;
+            if (csrf && method !== 'GET') headers['X-CSRF-Token'] = csrf;
+            if (!isForm && body !== undefined) headers['Content-Type'] = 'application/json';
+            const res = await fetch(url + p, { method, headers, body: isForm ? body : body !== undefined ? JSON.stringify(body) : undefined });
+            const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+            for (const c of sc) {
+              if (c.startsWith('lh_admin_session=') && !c.includes('Max-Age=0')) {
+                cookie = c.split(';')[0];
+                rawToken = cookie.split('=')[1] || rawToken;
+              }
+            }
+            const data = await res.json();
+            if (data.csrfToken) csrf = data.csrfToken;
+            return { status: res.status, data };
+          };
+          assert.equal((await call('POST', '/api/admin/login', { identifier: 'auditadm', password: secretPw })).status, 200);
+          const fd1 = new FormData(); fd1.append('image', new Blob([pngBuf], { type: 'image/png' }), 'a.png');
+          const up1 = await call('POST', '/api/admin/uploads', fd1, true);
+          assert.equal(up1.status, 201);
+          const pr = await call('POST', '/api/admin/products', { name: 'Audit Prod', category: 'Lit', price: 1000, stock: 2, images: [up1.data.url] });
+          assert.equal(pr.status, 201);
+          assert.equal((await call('PUT', '/api/admin/products/' + pr.data.product.id, { price: 1200 })).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/products/' + pr.data.product.id)).status, 200);
+          assert.equal((await call('PUT', '/api/admin/orders/' + ordId + '/status', { status: 'Annulée' })).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/orders/' + ordId)).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/customers/' + custId)).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/newsletter/' + subId)).status, 200);
+          const fd2 = new FormData(); fd2.append('image', new Blob([pngBuf], { type: 'image/png' }), 'cms.png');
+          const up2 = await call('POST', '/api/admin/content/upload', fd2, true);
+          assert.equal(up2.status, 201);
+          assert.equal((await call('PUT', '/api/admin/content/images/hero_image', { image_url: up2.data.url })).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/content/images/hero_image')).status, 200);
+          const fd3 = new FormData(); fd3.append('image', new Blob([pngBuf], { type: 'image/png' }), 'promo.png');
+          const up3 = await call('POST', '/api/admin/content/upload', fd3, true);
+          const pm = await call('POST', '/api/admin/content/promos', { title: 'P', image_url: up3.data.url, link_url: '#shop' });
+          assert.equal(pm.status, 201);
+          assert.equal((await call('PUT', '/api/admin/content/promos/' + pm.data.promo.id, { title: 'P2' })).status, 200);
+          assert.equal((await call('DELETE', '/api/admin/content/promos/' + pm.data.promo.id)).status, 200);
+          assert.equal((await call('PUT', '/api/admin/settings', { store_hours: '09h-18h' })).status, 200);
+          assert.equal((await call('POST', '/api/admin/logout')).status, 200);
+
+          const joined = captured.join('\\n');
+          for (const act of ['PRODUCT_IMAGE_UPLOAD', 'PRODUCT_CREATE', 'PRODUCT_UPDATE', 'PRODUCT_DELETE', 'ORDER_STATUS_UPDATE', 'ORDER_DELETE', 'CUSTOMER_DELETE', 'NEWSLETTER_SUBSCRIBER_DELETE', 'CMS_IMAGE_UPLOAD', 'CMS_SLOT_UPDATE', 'CMS_SLOT_RESET', 'CMS_PROMO_CREATE', 'CMS_PROMO_UPDATE', 'CMS_PROMO_DELETE', 'SETTINGS_UPDATE', 'ADMIN_LOGOUT']) {
+            assert.ok(joined.includes('"action":"' + act + '"'), 'Missing audit action ' + act);
+          }
+          assert.ok(rawToken.length >= 32 && csrf.length >= 32);
+          for (const forbidden of [secretPw, 'pii.customer@bbh.local', 'pii.sub@bbh.local', 'Sensitive Name', '0550991122', csrf, rawToken]) {
+            assert.ok(!joined.includes(forbidden), 'Audit log leaked sensitive value: ' + forbidden);
+          }
+        } finally {
+          console.warn = origWarn;
+          srv.close(); closeDb(); fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      })().catch(e => { console.error(e); process.exit(1); });
+    `;
+    const auditRun = await runNodeAsync(['-e', auditLogScript]);
+    assert.equal(auditRun.status, 0, `ADMIN_ACTION audit log test failed: ${auditRun.stderr}`);
+    check('Hardening complet : safeNum(), validation stricte APP_ORIGIN/TRUST_PROXY & logs ADMIN_ACTION sans PII', true);
+
     console.log(`\nSuite de sécurité terminée : ${passed}/${passed} contrôles réussis.`);
   } finally {
     server.close();

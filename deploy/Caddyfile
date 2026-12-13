@@ -1,0 +1,55 @@
+{
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 15s
+            write 30s
+            idle 60s
+        }
+    }
+}
+
+www.YOUR_DOMAIN {
+    redir https://YOUR_DOMAIN{uri} permanent
+}
+
+YOUR_DOMAIN {
+    request_body {
+        max_size 6MB
+    }
+
+    @forbiddenExt {
+        path_regexp \.(?:db|db-wal|db-shm|sqlite|sqlite3|sql|bak|env|log)$
+    }
+    respond @forbiddenExt 403
+
+    @forbiddenHidden {
+        path /.*
+        not path /.well-known/*
+    }
+    respond @forbiddenHidden 403
+
+    # Note: Built-in Caddy does not include per-IP rate limiting without a plugin (e.g., caddy-ratelimit)
+    # or an upstream WAF/CDN. Node's in-memory RateLimiter still enforces per-IP and identifier limits.
+
+    # Optional perimeter allowlist for /admin & /api/admin/* (enable ONLY after confirming access):
+    # @adminBlocked {
+    #     path /admin* /api/admin*
+    #     not remote_ip <ADMIN_VPN_OR_STATIC_IP>
+    # }
+    # respond @adminBlocked 403
+
+    reverse_proxy 127.0.0.1:3000 {
+        header_up -X-Forwarded-For
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+
+    log {
+        output file /var/log/caddy/bbh-access.log {
+            roll_size 50MiB
+            roll_keep 10
+        }
+    }
+}

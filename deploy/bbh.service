@@ -1,0 +1,30 @@
+[Unit]
+Description=BBH Linge de Maison E-Commerce Node.js Server
+After=network.target
+
+[Service]
+Type=simple
+User=bbh
+Group=bbh
+WorkingDirectory=/opt/bbh
+EnvironmentFile=/opt/bbh/.env
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Resolves node >= 22.5 from PATH (/usr/bin/node or /usr/local/bin/node); set an absolute path if using nvm/fnm.
+ExecStart=/usr/bin/env node /opt/bbh/src/server.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+
+# Sandboxing & least privilege
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/bbh/database /opt/bbh/uploads
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bbh
+
+[Install]
+WantedBy=multi-user.target

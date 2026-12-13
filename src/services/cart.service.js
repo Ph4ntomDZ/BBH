@@ -2,6 +2,7 @@ const { ANONYMOUS_CART_TTL_HOURS } = require('../config');
 const { parseCookies, serializeCookie, appendSetCookie } = require('../utils/http');
 const { generateToken, hashToken } = require('../utils/crypto');
 const { findWilaya, getWilayasFromDb } = require('../utils/wilayas');
+const { safeNum } = require('../utils/validate');
 const { formatProduct } = require('./product.service');
 const { VISITOR_CART_COOKIE } = require('../middleware/auth');
 
@@ -17,6 +18,19 @@ function getCartExpiryIso(ttlMs = CART_TTL_SECONDS * 1000) {
 function cleanupExpiredAnonymousCarts(db) {
   const nowIso = new Date().toISOString();
   const legacyCutoff = new Date(Date.now() - CART_TTL_SECONDS * 1000).toISOString();
+  // Avoid acquiring a write lock on read-only GET /api/cart when nothing is expired
+  const hasExpired = db
+    .prepare(
+      `SELECT 1 FROM carts
+       WHERE customer_id IS NULL
+         AND (
+           (expires_at IS NOT NULL AND expires_at <= ?)
+           OR (expires_at IS NULL AND updated_at <= ?)
+         )
+       LIMIT 1`
+    )
+    .get(nowIso, legacyCutoff);
+  if (!hasExpired) return;
   const tx = db.transaction(() => {
     // Only remove expired anonymous visitor carts (customer_id IS NULL); cart_items cascade automatically
     db.prepare(
@@ -66,9 +80,12 @@ function getOrCreateCart(db, req, res, customerId = null, createIfMissing = fals
       if (cart.expires_at && new Date(cart.expires_at).getTime() <= Date.now()) {
         db.prepare('DELETE FROM carts WHERE id = ?').run(cart.id);
       } else {
-        // Refresh rolling expiry for active visitor carts
-        const nextExp = getCartExpiryIso();
-        db.prepare('UPDATE carts SET expires_at = ? WHERE id = ?').run(nextExp, cart.id);
+        // Refresh rolling expiry only if stale by >1h to avoid write locks on every GET /api/cart
+        const expMs = cart.expires_at ? new Date(cart.expires_at).getTime() : 0;
+        if (!expMs || expMs < Date.now() + Math.max(0, CART_TTL_SECONDS - 3600) * 1000) {
+          const nextExp = getCartExpiryIso();
+          db.prepare('UPDATE carts SET expires_at = ? WHERE id = ?').run(nextExp, cart.id);
+        }
         return cart;
       }
     }
@@ -233,12 +250,13 @@ function addItemToCart(db, req, res, customerId, { product_id, color_index = 0, 
   const prod = formatProduct(prodRow);
   if (prod.stock <= 0) return { error: 'Ce produit est actuellement épuisé.', status: 409 };
 
-  const qty = Number(quantity);
+  const qty = safeNum(quantity);
   if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_ITEM_QTY) {
     return { error: `La quantité doit être comprise entre 1 et ${MAX_ITEM_QTY}.`, status: 400 };
   }
 
-  const cIdx = Number.isInteger(Number(color_index)) && Number(color_index) >= 0 ? Number(color_index) : 0;
+  const rawColorIdx = safeNum(color_index);
+  const cIdx = Number.isInteger(rawColorIdx) && rawColorIdx >= 0 ? rawColorIdx : 0;
   const cart = getOrCreateCart(db, req, res, customerId, true);
 
   const lineCount = db.prepare('SELECT COUNT(*) AS cnt FROM cart_items WHERE cart_id = ?').get(cart.id).cnt;
@@ -283,7 +301,7 @@ function updateCartItem(db, req, res, customerId, itemId, quantity) {
   const item = db.prepare('SELECT * FROM cart_items WHERE id = ? AND cart_id = ?').get(itemId, cart.id);
   if (!item) return { error: 'Article introuvable dans le panier.', status: 404 };
 
-  const qty = Number(quantity);
+  const qty = safeNum(quantity);
   if (!Number.isInteger(qty) || qty < 0 || qty > MAX_ITEM_QTY) {
     return { error: 'Quantité invalide.', status: 400 };
   }

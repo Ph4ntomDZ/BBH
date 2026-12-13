@@ -1,4 +1,5 @@
 const { sendJson, sendError, readJsonBody } = require('../utils/http');
+const { safeNum } = require('../utils/validate');
 const { getCustomerAuth } = require('../middleware/auth');
 const { verifyOrigin, verifyCsrf } = require('../middleware/csrf');
 const { anonymousCartCreateLimiter } = require('../middleware/rateLimit');
@@ -47,7 +48,7 @@ async function handleCartRoutes(db, req, res, pathname) {
     if (!Number.isInteger(itemId) || itemId <= 0) {
       return sendError(res, 400, 'Identifiant d’article invalide.');
     }
-    const qty = req.method === 'DELETE' ? 0 : Number((await readJsonBody(req)).quantity);
+    const qty = req.method === 'DELETE' ? 0 : safeNum((await readJsonBody(req)).quantity);
     const result = updateCartItem(db, req, res, customerId, itemId, qty);
     if (result.error) return sendError(res, result.status || 400, result.error);
     return sendJson(res, 200, { cart: result.cart });

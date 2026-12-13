@@ -101,6 +101,17 @@ function readRawBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
+function stripProtoKeys(value, depth = 0) {
+  if (depth > 20 || !value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => stripProtoKeys(item, depth + 1));
+  const clean = {};
+  for (const key of Object.keys(value)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    clean[key] = stripProtoKeys(value[key], depth + 1);
+  }
+  return clean;
+}
+
 async function readJsonBody(req, maxBytes = 256 * 1024) {
   const raw = await readRawBody(req, maxBytes);
   if (!raw.length) return {};
@@ -111,7 +122,7 @@ async function readJsonBody(req, maxBytes = 256 * 1024) {
       err.statusCode = 400;
       throw err;
     }
-    return parsed;
+    return stripProtoKeys(parsed);
   } catch (e) {
     if (!e.statusCode) e.statusCode = 400;
     e.message = 'Corps JSON invalide.';

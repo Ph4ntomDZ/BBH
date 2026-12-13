@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { UPLOADS_DIR } = require('../config');
-const { cleanText, isValidCategory } = require('../utils/validate');
+const { cleanText, isValidCategory, safeNum } = require('../utils/validate');
 
 function parseJsonArray(raw, fallback = []) {
   if (Array.isArray(raw)) return raw;
@@ -110,7 +110,7 @@ function sanitizeImages(images) {
   if (!Array.isArray(images)) return [];
   const clean = [];
   for (const img of images) {
-    const s = String(img || '').trim();
+    const s = typeof img === 'string' ? img.trim() : '';
     if (/^\/uploads\/products\/[a-f0-9]{16,64}\.(jpg|png|webp)$/.test(s)) {
       if (!clean.includes(s)) clean.push(s);
     }
@@ -122,8 +122,8 @@ function createProduct(db, body) {
   const name = cleanText(body.name, 160);
   const description = cleanText(body.description, 2000);
   const category = cleanText(body.category, 30);
-  const price = Number(body.price);
-  const stock = Number(body.stock ?? 0);
+  const price = safeNum(body.price);
+  const stock = body.stock === undefined || body.stock === null ? 0 : safeNum(body.stock);
   const isNew = body.is_new || body.isNew ? 1 : 0;
   const isActive = body.is_active === false || body.is_active === 0 ? 0 : 1;
 
@@ -151,8 +151,8 @@ function updateProduct(db, id, body) {
   const name = body.name !== undefined ? cleanText(body.name, 160) : existing.name;
   const description = body.description !== undefined ? cleanText(body.description, 2000) : existing.description;
   const category = body.category !== undefined ? cleanText(body.category, 30) : existing.category;
-  const price = body.price !== undefined ? Number(body.price) : existing.price;
-  const stock = body.stock !== undefined ? Number(body.stock) : existing.stock;
+  const price = body.price !== undefined ? safeNum(body.price) : existing.price;
+  const stock = body.stock !== undefined ? safeNum(body.stock) : existing.stock;
   const isNew = body.is_new !== undefined || body.isNew !== undefined
     ? (body.is_new || body.isNew ? 1 : 0)
     : existing.is_new;

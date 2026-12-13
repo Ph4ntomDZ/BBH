@@ -1,5 +1,5 @@
 function maskEmail(email) {
-  const str = String(email || '').trim();
+  const str = typeof email === 'string' ? email.trim() : '';
   const at = str.indexOf('@');
   if (at <= 1) return '***';
   return `${str[0]}***${str.slice(at)}`;

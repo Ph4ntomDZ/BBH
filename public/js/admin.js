@@ -1,5 +1,9 @@
 (() => {
   const { esc, safeColor, applySwatches, safeImgUrl, fmt, fmtDate, fmtDateTime, api, setCsrfToken, showToast, confirmDialog } = window.LH;
+  const toInt = (v, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
   const ORDER_STATUSES = ['Nouvelle', 'Confirmée', 'Expédiée', 'Livrée', 'Annulée'];
   const CATEGORIES = ['Bain', 'Lit', 'Déco', 'Kids'];
 
@@ -73,10 +77,14 @@
       <button type="button" class="auth-pill primary" id="admLogoutBtn">Déconnexion</button>
     `;
     document.getElementById('admLogoutBtn').onclick = async () => {
-      await api('/api/admin/logout', { method: 'POST' });
-      setCsrfToken(null);
-      currentAdmin = null;
-      showLoginView();
+      try {
+        await api('/api/admin/logout', { method: 'POST' });
+        setCsrfToken(null);
+        currentAdmin = null;
+        showLoginView();
+      } catch (err) {
+        showToast(err?.message || 'Erreur lors de la déconnexion.', 'err');
+      }
     };
   }
 
@@ -166,22 +174,22 @@
           </div>
           <div class="kpi">
             <small>Commandes</small>
-            <strong>${s.total_orders}</strong>
-            <div class="kpi-meta"><b>${s.new_orders}</b> nouvelle(s) à traiter</div>
+            <strong>${toInt(s.total_orders)}</strong>
+            <div class="kpi-meta"><b>${toInt(s.new_orders)}</b> nouvelle(s) à traiter</div>
           </div>
           <div class="kpi">
             <small>Articles en boutique</small>
-            <strong>${s.active_products} / ${s.total_products}</strong>
+            <strong>${toInt(s.active_products)} / ${toInt(s.total_products)}</strong>
             <div class="kpi-meta">${
-              s.low_stock_products > 0
-                ? `<b class="txt-danger">${s.low_stock_products} alerte(s) stock</b>`
+              toInt(s.low_stock_products) > 0
+                ? `<b class="txt-danger">${toInt(s.low_stock_products)} alerte(s) stock</b>`
                 : 'Stock global sain'
             }</div>
           </div>
           <div class="kpi">
             <small>Clients inscrits</small>
-            <strong>${s.total_customers}</strong>
-            <div class="kpi-meta"><button type="button" class="text-link adm-kpi-nl-btn" data-jump-tab="newsletter"><b>${s.total_subscribers || 0}</b> abonné(s) newsletter →</button></div>
+            <strong>${toInt(s.total_customers)}</strong>
+            <div class="kpi-meta"><button type="button" class="text-link adm-kpi-nl-btn" data-jump-tab="newsletter"><b>${toInt(s.total_subscribers)}</b> abonné(s) newsletter →</button></div>
           </div>
         </div>
 
@@ -196,9 +204,9 @@
           ]
             .map(
               ([st, count]) => `
-            <button type="button" class="adm-status-tile" data-jump-status="${st}">
-              <small>${st}</small>
-              <strong>${count}</strong>
+            <button type="button" class="adm-status-tile" data-jump-status="${esc(st)}">
+              <small>${esc(st)}</small>
+              <strong>${toInt(count)}</strong>
             </button>`
             )
             .join('')}
@@ -218,7 +226,7 @@
                     <tbody>${dashData.recent_orders
                       .slice(0, 6)
                       .map(
-                        (o) => `<tr class="adm-table-row-click" data-dash-order="${o.id}">
+                        (o) => `<tr class="adm-table-row-click" data-dash-order="${toInt(o.id)}">
                           <td><b>${esc(o.order_number)}</b><br><small class="txt-muted">${fmtDate(o.created_at)}</small></td>
                           <td>${esc(o.customer_name)}<br><small class="txt-muted">${esc(o.wilaya)}</small></td>
                           <td><b>${fmt(o.total)}</b></td>
@@ -244,12 +252,13 @@
                     <tbody>${dashData.low_stock_items
                       .map((p) => {
                         const full = allProducts.find((x) => x.id === p.id) || p;
+                        const st = toInt(p.stock);
                         return `<tr>
                           <td class="adm-item-cell">
                             <img class="thumb-sm adm-thumb-xs" src="${esc(getThumbUrl(full))}" alt="">
                             <div><b>${esc(p.name)}</b><br><small class="txt-muted">${esc(p.category)} · ${fmt(p.price)}</small></div>
                           </td>
-                          <td><b class="${p.stock <= 0 ? 'txt-danger' : 'txt-gold2'}">${p.stock}</b></td>
+                          <td><b class="${st <= 0 ? 'txt-danger' : 'txt-gold2'}">${st}</b></td>
                           <td><button type="button" class="auth-pill" data-dash-edit="${esc(p.id)}">Éditer</button></td>
                         </tr>`;
                       })
@@ -265,7 +274,7 @@
                             <div><b>${esc(p.name)}</b><br><small class="txt-muted">${esc(p.category)}</small></div>
                           </td>
                           <td><b>${fmt(p.price)}</b></td>
-                          <td>${p.stock} u.</td>
+                          <td>${toInt(p.stock)} u.</td>
                         </tr>`
                       )
                       .join('')}</tbody>
@@ -348,7 +357,7 @@
                     </td>
                     <td>${esc(p.category)}</td>
                     <td><b>${fmt(p.price)}</b></td>
-                    <td><b class="${p.stock <= 0 ? 'txt-danger' : p.stock <= 5 ? 'txt-gold2' : ''}">${p.stock}</b></td>
+                    <td><b class="${toInt(p.stock) <= 0 ? 'txt-danger' : toInt(p.stock) <= 5 ? 'txt-gold2' : ''}">${toInt(p.stock)}</b></td>
                     <td>${(p.colors || []).map((c) => `<span class="swatch-sm" data-swatch="${safeColor(c)}" title="${esc(c)}"></span>`).join('')}</td>
                     <td>${p.is_active ? '<span class="status-badge st-Confirmée">Actif</span>' : '<span class="status-badge st-Annulée">Masqué</span>'}</td>
                     <td class="nowrap">
@@ -429,11 +438,11 @@
           </div>
           <div>
             <label for="pfPrice">Prix (DA)</label>
-            <input id="pfPrice" type="number" min="0" step="1" required value="${existing ? existing.price : 1000}">
+            <input id="pfPrice" type="number" min="0" step="1" required value="${existing ? toInt(existing.price, 1000) : 1000}">
           </div>
           <div>
             <label for="pfStock">Stock disponible</label>
-            <input id="pfStock" type="number" min="0" step="1" required value="${existing ? existing.stock : 10}">
+            <input id="pfStock" type="number" min="0" step="1" required value="${existing ? toInt(existing.stock, 0) : 10}">
           </div>
           <div class="adm-checks-row">
             <label class="adm-check-lbl">
@@ -697,31 +706,34 @@
                 ${
                   orders
                     .map(
-                      (o) => `
+                      (o) => {
+                        const oid = toInt(o.id);
+                        return `
                   <tr>
                     <td><b>${esc(o.order_number)}</b></td>
                     <td>${fmtDateTime(o.created_at)}</td>
                     <td>${esc(o.customer_name)}<br><small class="txt-muted">${esc(o.customer_phone)}</small></td>
                     <td>${esc(o.wilaya)}</td>
-                    <td>${(o.items || []).map((i) => `${esc(i.product_name)} ×${i.quantity}`).join('<br>')}</td>
+                    <td>${(o.items || []).map((i) => `${esc(i.product_name)} ×${toInt(i.quantity, 1)}`).join('<br>')}</td>
                     <td><b>${fmt(o.total)}</b></td>
                     <td>
-                      <select class="adm-select-sm" data-ost="${o.id}">
-                        ${ORDER_STATUSES.map((s) => `<option ${o.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+                      <select class="adm-select-sm" data-ost="${oid}">
+                        ${ORDER_STATUSES.map((s) => `<option ${o.status === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}
                       </select>
                     </td>
                     <td>
                       <div class="adm-row-actions">
-                        <button type="button" class="auth-pill" data-odet="${o.id}">Détails</button>
+                        <button type="button" class="auth-pill" data-odet="${oid}">Détails</button>
                         ${
                           o.status !== 'Annulée'
-                            ? `<button type="button" class="auth-pill warn" data-ocancel="${o.id}" data-onum="${esc(o.order_number)}">Annuler la commande</button>`
+                            ? `<button type="button" class="auth-pill warn" data-ocancel="${oid}" data-onum="${esc(o.order_number)}">Annuler la commande</button>`
                             : ''
                         }
-                        <button type="button" class="auth-pill danger" data-odel="${o.id}" data-onum="${esc(o.order_number)}" data-ostatus="${esc(o.status)}">Supprimer</button>
+                        <button type="button" class="auth-pill danger" data-odel="${oid}" data-onum="${esc(o.order_number)}" data-ostatus="${esc(o.status)}">Supprimer</button>
                       </div>
                     </td>
-                  </tr>`
+                  </tr>`;
+                      }
                     )
                     .join('') || '<tr><td colspan="8" class="txt-center txt-muted">Aucune commande.</td></tr>'
                 }
@@ -784,7 +796,7 @@
           .map(
             (i) => `
           <div class="adm-line-row">
-            <span>${esc(i.product_name)} × ${i.quantity} ${i.selected_color ? `<span class="swatch-sm" data-swatch="${safeColor(i.selected_color)}"></span>` : ''}<br><small class="txt-muted">${fmt(i.unit_price)} / u</small></span>
+            <span>${esc(i.product_name)} × ${toInt(i.quantity, 1)} ${i.selected_color ? `<span class="swatch-sm" data-swatch="${safeColor(i.selected_color)}"></span>` : ''}<br><small class="txt-muted">${fmt(i.unit_price)} / u</small></span>
             <b>${fmt(i.line_total)}</b>
           </div>`
           )
@@ -858,21 +870,25 @@
                 ${
                   customers
                     .map(
-                      (c) => `
+                      (c) => {
+                        const cid = toInt(c.id);
+                        const ordCount = toInt(c.order_count);
+                        return `
                   <tr>
                     <td><b>${esc(c.full_name)}</b></td>
                     <td>${esc(c.email)}</td>
                     <td>${esc(c.phone)}</td>
                     <td>${fmtDate(c.created_at)}</td>
-                    <td>${c.order_count}${c.order_count > 0 ? '<span class="adm-protected-tag" title="Client protégé par son historique de commandes">Protégé</span>' : ''}</td>
+                    <td>${ordCount}${ordCount > 0 ? '<span class="adm-protected-tag" title="Client protégé par son historique de commandes">Protégé</span>' : ''}</td>
                     <td><b>${fmt(c.total_spent)}</b></td>
                     <td>
                       <div class="adm-row-actions">
-                        <button type="button" class="auth-pill" data-cdet="${c.id}">Voir fiche</button>
-                        <button type="button" class="auth-pill danger" data-cdel="${c.id}" data-cname="${esc(c.full_name)}" data-corders="${c.order_count}">Supprimer</button>
+                        <button type="button" class="auth-pill" data-cdet="${cid}">Voir fiche</button>
+                        <button type="button" class="auth-pill danger" data-cdel="${cid}" data-cname="${esc(c.full_name)}" data-corders="${ordCount}">Supprimer</button>
                       </div>
                     </td>
-                  </tr>`
+                  </tr>`;
+                      }
                     )
                     .join('') || '<tr><td colspan="7" class="txt-center txt-muted">Aucun client trouvé.</td></tr>'
                 }
@@ -907,7 +923,7 @@
         <h3 class="adm-modal-title-tight">${esc(customer.full_name)}</h3>
         <p class="txt-muted fs-13-5 mt-4">${esc(customer.email)} · ${esc(customer.phone)} · Inscrit le ${fmtDate(customer.created_at)}</p>
 
-        <h4 class="adm-modal-sub">Adresses enregistrées (${addresses.length})</h4>
+        <h4 class="adm-modal-sub">Adresses enregistrées (${toInt(addresses.length)})</h4>
         ${
           addresses
             .map(
@@ -919,16 +935,16 @@
             .join('') || '<p class="fs-13 txt-muted">Aucune adresse enregistrée.</p>'
         }
 
-        <h4 class="adm-modal-sub">Historique des commandes (${orders.length})</h4>
+        <h4 class="adm-modal-sub">Historique des commandes (${toInt(orders.length)})</h4>
         ${
           orders
             .map(
               (o) => `<div class="adm-line-row">
                 <span>
                   <b>${esc(o.order_number)}</b> <span class="status-badge st-${esc(o.status)}">${esc(o.status)}</span><br>
-                  <small class="txt-muted">${fmtDateTime(o.created_at)} · ${(o.items || []).map((i) => `${esc(i.product_name)} ×${i.quantity}`).join(', ')}</small>
+                  <small class="txt-muted">${fmtDateTime(o.created_at)} · ${(o.items || []).map((i) => `${esc(i.product_name)} ×${toInt(i.quantity, 1)}`).join(', ')}</small>
                 </span>
-                <span><b>${fmt(o.total)}</b> <button type="button" class="auth-pill ml-8" data-c-ord="${o.id}">Détails</button></span>
+                <span><b>${fmt(o.total)}</b> <button type="button" class="auth-pill ml-8" data-c-ord="${toInt(o.id)}">Détails</button></span>
               </div>`
             )
             .join('') || '<p class="fs-13 txt-muted">Aucune commande passée.</p>'
@@ -978,7 +994,7 @@
         <div class="adm-card">
           <div class="adm-toolbar">
             <input id="nlSearch" class="flex-1-min220" placeholder="Rechercher une adresse e-mail…" value="${esc(nlSearch)}">
-            <span class="fs-13 txt-muted adm-status-count"><b>${subscribers.length}</b> abonné(s)</span>
+            <span class="fs-13 txt-muted adm-status-count"><b>${toInt(subscribers.length)}</b> abonné(s)</span>
           </div>
           <div class="adm-table-wrap">
             <table class="adm-table">
@@ -994,7 +1010,7 @@
                     <td><b>${esc(sub.email)}</b></td>
                     <td>${fmtDateTime(sub.created_at)}</td>
                     <td class="txt-right">
-                      <button type="button" class="auth-pill danger" data-nldel="${sub.id}" data-nlemail="${esc(sub.email)}">Supprimer</button>
+                      <button type="button" class="auth-pill danger" data-nldel="${toInt(sub.id)}" data-nlemail="${esc(sub.email)}">Supprimer</button>
                     </td>
                   </tr>`
                     )
@@ -1024,10 +1040,22 @@
         };
       }
 
+      const csvCell = (value) => {
+        const raw = value === null || value === undefined ? '' : String(value);
+        const cleaned = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+        const trimmedLead = cleaned.replace(/^[\s\u0000-\u001f\u007f]+/, '');
+        const isFormulaRisk = /^[=+\-@\t\r]/.test(cleaned) || /^[=+\-@]/.test(trimmedLead);
+        const neutralized = isFormulaRisk ? `'${cleaned}` : cleaned;
+        return `"${neutralized.replace(/"/g, '""')}"`;
+      };
+
       const csvBtn = document.getElementById('nlCsvBtn');
       if (csvBtn) {
         csvBtn.onclick = () => {
-          const rows = ['email,created_at', ...subscribers.map((s) => `"${String(s.email).replace(/"/g, '""')}","${s.created_at}"`)];
+          const rows = [
+            [csvCell('email'), csvCell('created_at')].join(','),
+            ...subscribers.map((s) => [csvCell(s?.email), csvCell(s?.created_at)].join(',')),
+          ];
           const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -1139,6 +1167,7 @@
   }
 
   function renderPromoCard(p) {
+    const pid = toInt(p.id);
     return `
       <article class="cms-card">
         <div class="cms-card-head">
@@ -1150,11 +1179,11 @@
         </div>
         <div class="cms-preview-box">
           <img src="${esc(safeImgUrl(p.image_url))}" alt="${esc(p.title || 'Bannière promo')}">
-          <span class="cms-preview-tag">Ordre : ${p.sort_order}</span>
+          <span class="cms-preview-tag">Ordre : ${toInt(p.sort_order)}</span>
         </div>
         <div class="cms-actions">
-          <button type="button" class="auth-pill" data-promo-edit="${p.id}">Modifier / Remplacer</button>
-          <button type="button" class="auth-pill danger" data-promo-del="${p.id}" data-promo-title="${esc(p.title || 'cette bannière')}">Supprimer</button>
+          <button type="button" class="auth-pill" data-promo-edit="${pid}">Modifier / Remplacer</button>
+          <button type="button" class="auth-pill danger" data-promo-del="${pid}" data-promo-title="${esc(p.title || 'cette bannière')}">Supprimer</button>
         </div>
       </article>
     `;
@@ -1367,7 +1396,7 @@
           </div>
           <div>
             <label for="pmOrder">Ordre d’affichage</label>
-            <input id="pmOrder" type="number" value="${existing ? existing.sort_order : 0}">
+            <input id="pmOrder" type="number" value="${existing ? toInt(existing.sort_order) : 0}">
           </div>
           <div class="adm-promo-check-wrap">
             <label class="adm-promo-check-lbl">
@@ -1515,7 +1544,7 @@
                 .map(
                   (w) => `<div class="wilaya-row" data-wlabel="${esc(w.label.toLowerCase())}">
                     <span>${esc(w.label)}</span>
-                    <input type="number" min="0" step="50" data-wfee="${w.code}" value="${w.fee}">
+                    <input type="number" min="0" step="50" data-wfee="${toInt(w.code)}" value="${toInt(w.fee)}">
                   </div>`
                 )
                 .join('')}

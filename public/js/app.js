@@ -162,11 +162,17 @@ window.LHApp = (() => {
       const footerAddr  = document.getElementById('footerAddr');
       const footerHours = document.getElementById('footerHours');
       const footerPhone = document.getElementById('footerPhone');
-      if (igLink && s.instagram_url) {
+      if (s.instagram_url) {
         const safeIg = safeInstagramUrl(s.instagram_url);
         if (safeIg) {
-          igLink.href = safeIg;
-          igLink.setAttribute('rel', 'noopener noreferrer');
+          if (igLink) {
+            igLink.href = safeIg;
+            igLink.setAttribute('rel', 'noopener noreferrer');
+          }
+          document.querySelectorAll('.ig-tile, .footer-social a').forEach((a) => {
+            a.setAttribute('href', safeIg);
+            a.setAttribute('rel', 'noopener noreferrer');
+          });
         }
       }
       if (igHandle && s.instagram_handle) igHandle.textContent = s.instagram_handle;

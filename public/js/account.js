@@ -6,6 +6,11 @@
   let orders = [];
   let addresses = [];
 
+  const toInt = (v, fallback = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.trunc(n) : fallback;
+  };
+
   function showBox(id, msg, ok = false) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -50,23 +55,29 @@
 
     listEl.innerHTML = orders
       .map(
-        (o) => `
+        (o) => {
+          const oid = toInt(o.id);
+          return `
         <div class="order-card">
           <div>
             <div><b>${esc(o.order_number)}</b> <span class="status-badge st-${esc(o.status)}">${esc(o.status)}</span></div>
             <div class="acct-row-meta">${fmtDateTime(o.created_at)} · ${esc(o.wilaya)}</div>
-            <div class="acct-row-items">${(o.items || []).map((i) => `${esc(i.product_name)} ×${i.quantity}`).join(', ')}</div>
+            <div class="acct-row-items">${(o.items || []).map((i) => `${esc(i.product_name)} ×${toInt(i.quantity, 1)}`).join(', ')}</div>
           </div>
           <div class="txt-right">
             <div class="fs-16"><b>${fmt(o.total)}</b></div>
-            <button type="button" class="auth-pill mt-8" data-view-order="${o.id}">Détails</button>
+            <button type="button" class="auth-pill mt-8" data-view-order="${oid}">Détails</button>
           </div>
-        </div>`
+        </div>`;
+        }
       )
       .join('');
 
     listEl.querySelectorAll('[data-view-order]').forEach((btn) => {
-      btn.onclick = () => openOrderDetail(Number(btn.dataset.viewOrder));
+      btn.onclick = () => {
+        const oid = toInt(btn.dataset.viewOrder);
+        if (oid > 0) openOrderDetail(oid);
+      };
     });
   }
 
@@ -91,7 +102,7 @@
             (i) => `
           <div class="row">
             <span>
-              ${esc(i.product_name)} × ${i.quantity}
+              ${esc(i.product_name)} × ${toInt(i.quantity, 1)}
               ${i.selected_color ? `<span class="swatch-dot-acc" data-swatch="${safeColor(i.selected_color)}"></span>` : ''}
               <br><small class="txt-muted">${fmt(i.unit_price)} / u</small>
             </span>
@@ -136,7 +147,9 @@
 
     el.innerHTML = addresses
       .map(
-        (a) => `
+        (a) => {
+          const aid = toInt(a.id);
+          return `
         <div class="addr-card">
           <div>
             <b>${esc(a.full_name)}</b> · ${esc(a.phone)}
@@ -148,11 +161,12 @@
             </div>
           </div>
           <div class="flex-row-gap8">
-            ${!a.is_default ? `<button type="button" class="auth-pill" data-def-addr="${a.id}">Définir par défaut</button>` : ''}
-            <button type="button" class="auth-pill" data-edit-addr="${a.id}">Modifier</button>
-            <button type="button" class="auth-pill txt-danger" data-del-addr="${a.id}">Supprimer</button>
+            ${!a.is_default ? `<button type="button" class="auth-pill" data-def-addr="${aid}">Définir par défaut</button>` : ''}
+            <button type="button" class="auth-pill" data-edit-addr="${aid}">Modifier</button>
+            <button type="button" class="auth-pill txt-danger" data-del-addr="${aid}">Supprimer</button>
           </div>
-        </div>`
+        </div>`;
+        }
       )
       .join('');
 
@@ -177,8 +191,10 @@
 
     el.querySelectorAll('[data-def-addr]').forEach((btn) => {
       btn.onclick = async () => {
+        const aid = toInt(btn.dataset.defAddr);
+        if (aid <= 0) return;
         try {
-          await api(`/api/addresses/${btn.dataset.defAddr}`, {
+          await api(`/api/addresses/${aid}`, {
             method: 'PUT',
             body: { is_default: true },
           });
@@ -192,10 +208,12 @@
 
     el.querySelectorAll('[data-del-addr]').forEach((btn) => {
       btn.onclick = async () => {
+        const aid = toInt(btn.dataset.delAddr);
+        if (aid <= 0) return;
         const ok = await confirmDialog('Supprimer cette adresse de livraison ?', 'Supprimer');
         if (!ok) return;
         try {
-          await api(`/api/addresses/${btn.dataset.delAddr}`, { method: 'DELETE' });
+          await api(`/api/addresses/${aid}`, { method: 'DELETE' });
           await reloadAddresses();
           showToast('Adresse supprimée.', 'ok');
         } catch (err) {
@@ -334,7 +352,7 @@
 
       const wlSel = document.getElementById('addrWilaya');
       wlSel.innerHTML = wilayas
-        .map((w) => `<option value="${w.code}">${esc(w.label)} (${fmt(w.fee)})</option>`)
+        .map((w) => `<option value="${toInt(w.code)}">${esc(w.label)} (${fmt(w.fee)})</option>`)
         .join('');
 
       renderProfile();

@@ -35,8 +35,8 @@ async function handleAuthRoutes(db, req, res, pathname) {
     const fullName = cleanText(body.full_name, 120);
     const email = cleanText(body.email, 160).toLowerCase();
     const phone = normalizePhone(body.phone);
-    const password = String(body.password || '');
-    const confirmPassword = String(body.confirm_password || '');
+    const password = typeof body.password === 'string' ? body.password : '';
+    const confirmPassword = typeof body.confirm_password === 'string' ? body.confirm_password : '';
 
     if (!fullName || fullName.length < 2) {
       return sendError(res, 400, 'Veuillez saisir votre nom complet (minimum 2 caractères).');
@@ -82,7 +82,7 @@ async function handleAuthRoutes(db, req, res, pathname) {
 
     const body = await readJsonBody(req);
     const email = cleanText(body.email, 160).toLowerCase();
-    const password = String(body.password || '');
+    const password = typeof body.password === 'string' ? body.password : '';
 
     if (!isValidEmail(email) || !password) {
       return sendError(res, 400, 'Veuillez saisir votre e-mail et votre mot de passe.');
