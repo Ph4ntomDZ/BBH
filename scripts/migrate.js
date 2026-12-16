@@ -250,65 +250,110 @@ const INITIAL_SITE_IMAGES = [
 function runMigrations(db = getDb()) {
   initSchema(db);
 
-  // Safe schema evolution for older databases
-  const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
-  if (!orderCols.includes('stock_deducted')) {
-    db.exec('ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0');
-  }
-  const cartCols = db.prepare('PRAGMA table_info(carts)').all().map((c) => c.name);
-  if (!cartCols.includes('expires_at')) {
-    db.exec('ALTER TABLE carts ADD COLUMN expires_at TEXT');
-  }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_carts_expires ON carts(expires_at)');
-
-  const insertProduct = db.prepare(`
-    INSERT OR IGNORE INTO products (id, name, description, category, price, stock, colors, images, is_new, is_active)
-    VALUES (@id, @name, @description, @category, @price, @stock, @colors, @images, @is_new, 1)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+    )
   `);
 
-  const insertSetting = db.prepare(`
-    INSERT OR IGNORE INTO settings (setting_key, setting_value)
-    VALUES (?, ?)
-  `);
+  const appliedVersions = new Set(
+    db.prepare('SELECT version FROM schema_migrations').all().map((r) => Number(r.version))
+  );
 
-  const defaultFeesMap = {};
-  for (const w of DEFAULT_WILAYAS) {
-    defaultFeesMap[String(w.code)] = w.fee;
+  const recordMigration = db.prepare(
+    'INSERT OR IGNORE INTO schema_migrations (version, name) VALUES (?, ?)'
+  );
+
+  if (!appliedVersions.has(1)) {
+    recordMigration.run(1, 'v1_initial_schema');
   }
 
-  const tx = db.transaction(() => {
-    const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM products').get();
-    if (countRow.cnt === 0) {
-      for (const p of INITIAL_PRODUCTS) {
-        insertProduct.run({
-          ...p,
-          colors: JSON.stringify(p.colors),
-          images: JSON.stringify(p.images),
-        });
+  // Safe schema evolution for older databases (version 2)
+  if (!appliedVersions.has(2)) {
+    db.transaction(() => {
+      const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+      if (!orderCols.includes('stock_deducted')) {
+        db.exec('ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0');
       }
-    } else {
-      // Preserve any existing products, only insert missing p1..p10 if table had partial seed?
-      // Better: never re-add products an admin explicitly deleted once catalog is populated!
-    }
+      const cartCols = db.prepare('PRAGMA table_info(carts)').all().map((c) => c.name);
+      if (!cartCols.includes('expires_at')) {
+        db.exec('ALTER TABLE carts ADD COLUMN expires_at TEXT');
+      }
+      db.exec('CREATE INDEX IF NOT EXISTS idx_carts_expires ON carts(expires_at)');
+      recordMigration.run(2, 'v2_orders_stock_deducted_and_carts_expiry');
+    })();
+  }
 
-    insertSetting.run('whatsapp_number', '213560651917');
-    insertSetting.run('contact_phone', '0560 65 19 17 · 0558 54 96 57');
-    insertSetting.run('store_address', 'Rue Kaïd El Bab, Birkhadem, Alger, Algérie');
-    insertSetting.run('store_hours', 'Du samedi au jeudi : 09h00 – 19h30');
-    insertSetting.run('instagram_handle', '@bbh_linge_de_maison_birkhadem');
-    insertSetting.run('instagram_url', 'https://www.instagram.com/bbh_linge_de_maison_birkhadem/');
-    insertSetting.run('wilaya_fees', JSON.stringify(defaultFeesMap));
-
+  // Seed default catalog, settings, and CMS slots ONCE on a brand-new database (version 3).
+  // Never re-seed demo products if v3 was already recorded or existing store data already exists!
+  if (!appliedVersions.has(3)) {
+    const insertProduct = db.prepare(`
+      INSERT OR IGNORE INTO products (id, name, description, category, price, stock, colors, images, is_new, is_active)
+      VALUES (@id, @name, @description, @category, @price, @stock, @colors, @images, @is_new, 1)
+    `);
+    const insertSetting = db.prepare(`
+      INSERT OR IGNORE INTO settings (setting_key, setting_value)
+      VALUES (?, ?)
+    `);
     const insertSiteImg = db.prepare(`
       INSERT OR IGNORE INTO site_images (slot_key, section, label, description, image_url, default_url, alt_text, sort_order)
       VALUES (@slot_key, @section, @label, @description, @image_url, @default_url, @alt_text, @sort_order)
     `);
-    for (const img of INITIAL_SITE_IMAGES) {
-      insertSiteImg.run(img);
-    }
-  });
 
-  tx();
+    const defaultFeesMap = {};
+    for (const w of DEFAULT_WILAYAS) {
+      defaultFeesMap[String(w.code)] = w.fee;
+    }
+
+    db.transaction(() => {
+      const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM products').get();
+      const orderCount = db.prepare('SELECT COUNT(*) AS cnt FROM orders').get().cnt;
+      const customerCount = db.prepare('SELECT COUNT(*) AS cnt FROM customers').get().cnt;
+      const adminCount = db.prepare('SELECT COUNT(*) AS cnt FROM admins').get().cnt;
+      const hasSettings = db.prepare('SELECT COUNT(*) AS cnt FROM settings').get().cnt > 0;
+      const isFreshInstall = countRow.cnt === 0 && orderCount === 0 && customerCount === 0 && adminCount === 0 && !hasSettings;
+
+      if (isFreshInstall) {
+        for (const p of INITIAL_PRODUCTS) {
+          insertProduct.run({
+            ...p,
+            colors: JSON.stringify(p.colors),
+            images: JSON.stringify(p.images),
+          });
+        }
+      }
+
+      insertSetting.run('whatsapp_number', '213560651917');
+      insertSetting.run('contact_phone', '0560 65 19 17 · 0558 54 96 57');
+      insertSetting.run('store_address', 'Rue Kaïd El Bab, Birkhadem, Alger, Algérie');
+      insertSetting.run('store_hours', 'Du samedi au jeudi : 09h00 – 19h30');
+      insertSetting.run('instagram_handle', '@bbh_linge_de_maison_birkhadem');
+      insertSetting.run('instagram_url', 'https://www.instagram.com/bbh_linge_de_maison_birkhadem/');
+      insertSetting.run('wilaya_fees', JSON.stringify(defaultFeesMap));
+
+      for (const img of INITIAL_SITE_IMAGES) {
+        insertSiteImg.run(img);
+      }
+
+      recordMigration.run(3, 'v3_seed_defaults');
+    })();
+  }
+
+  // Performance & query indexes (version 4)
+  if (!appliedVersions.has(4)) {
+    db.transaction(() => {
+      db.exec('CREATE INDEX IF NOT EXISTS idx_carts_expires ON carts(expires_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_cart_items_cart ON cart_items(cart_id)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_products_new_active ON products(is_active, is_new)');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_promo_active_order ON promo_banners(is_active, sort_order, id)');
+      recordMigration.run(4, 'v4_performance_indexes');
+    })();
+  }
+
+  db.exec('PRAGMA user_version = 4');
   return db;
 }
 

@@ -10,9 +10,18 @@ function hashPassword(password) {
   return bcrypt.hashSync(password, BCRYPT_ROUNDS);
 }
 
+async function hashPasswordAsync(password) {
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
+}
+
 function verifyPassword(password, hash) {
   if (!password || !hash) return false;
   return bcrypt.compareSync(password, hash);
+}
+
+async function verifyPasswordAsync(password, hash) {
+  if (!password || !hash) return false;
+  return bcrypt.compare(password, hash);
 }
 
 function verifyPasswordConstantTime(password, hash) {
@@ -21,6 +30,14 @@ function verifyPasswordConstantTime(password, hash) {
     return false;
   }
   return verifyPassword(password, hash);
+}
+
+async function verifyPasswordConstantTimeAsync(password, hash) {
+  if (!hash) {
+    await bcrypt.compare(String(password || ''), DUMMY_BCRYPT_HASH);
+    return false;
+  }
+  return verifyPasswordAsync(password, hash);
 }
 
 function generateToken(bytes = 32) {
@@ -41,8 +58,11 @@ function timingSafeEqualStr(a, b) {
 module.exports = {
   BCRYPT_ROUNDS,
   hashPassword,
+  hashPasswordAsync,
   verifyPassword,
+  verifyPasswordAsync,
   verifyPasswordConstantTime,
+  verifyPasswordConstantTimeAsync,
   generateToken,
   hashToken,
   timingSafeEqualStr,

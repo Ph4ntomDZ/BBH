@@ -15,9 +15,13 @@ function getCartExpiryIso(ttlMs = CART_TTL_SECONDS * 1000) {
   return new Date(Date.now() + ttlMs).toISOString();
 }
 
+function formatSqliteDateTime(ms) {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
 function cleanupExpiredAnonymousCarts(db) {
   const nowIso = new Date().toISOString();
-  const legacyCutoff = new Date(Date.now() - CART_TTL_SECONDS * 1000).toISOString();
+  const legacyCutoff = formatSqliteDateTime(Date.now() - CART_TTL_SECONDS * 1000);
   // Avoid acquiring a write lock on read-only GET /api/cart when nothing is expired
   const hasExpired = db
     .prepare(
@@ -165,7 +169,7 @@ function mergeVisitorCartToCustomer(db, req, res, customerId) {
   appendSetCookie(res, serializeCookie(VISITOR_CART_COOKIE, '', { maxAge: 0 }));
 }
 
-function buildCartResponse(db, cart) {
+function buildCartResponse(db, cart, { persistCleanup = false } = {}) {
   const wilayas = getWilayasFromDb(db);
   const wilayaCode = cart?.wilaya_code || 16;
   const selectedWilaya = wilayas.find((w) => w.code === wilayaCode) || wilayas.find((w) => w.code === 16);
@@ -197,14 +201,17 @@ function buildCartResponse(db, cart) {
   let itemCount = 0;
 
   for (const r of rows) {
-    if (!r.is_active) continue;
+    if (!r.is_active) {
+      if (persistCleanup) db.prepare('DELETE FROM cart_items WHERE id = ?').run(r.item_id);
+      continue;
+    }
     const prod = formatProduct(r);
     const qty = prod.stock > 0 ? Math.min(r.quantity, prod.stock) : 0;
     if (qty <= 0) {
-      db.prepare('DELETE FROM cart_items WHERE id = ?').run(r.item_id);
+      if (persistCleanup) db.prepare('DELETE FROM cart_items WHERE id = ?').run(r.item_id);
       continue;
     }
-    if (qty !== r.quantity) {
+    if (qty !== r.quantity && persistCleanup) {
       db.prepare('UPDATE cart_items SET quantity = ? WHERE id = ?').run(qty, r.item_id);
     }
 
@@ -291,7 +298,7 @@ function addItemToCart(db, req, res, customerId, { product_id, color_index = 0, 
   }
   db.prepare("UPDATE carts SET updated_at = datetime('now') WHERE id = ?").run(cart.id);
 
-  return { cart: buildCartResponse(db, cart) };
+  return { cart: buildCartResponse(db, cart, { persistCleanup: true }) };
 }
 
 function updateCartItem(db, req, res, customerId, itemId, quantity) {
@@ -326,7 +333,7 @@ function updateCartItem(db, req, res, customerId, itemId, quantity) {
   }
 
   db.prepare("UPDATE carts SET updated_at = datetime('now') WHERE id = ?").run(cart.id);
-  return { cart: buildCartResponse(db, cart) };
+  return { cart: buildCartResponse(db, cart, { persistCleanup: true }) };
 }
 
 function updateCartWilaya(db, req, res, customerId, wilayaCode) {
@@ -336,7 +343,7 @@ function updateCartWilaya(db, req, res, customerId, wilayaCode) {
   const cart = getOrCreateCart(db, req, res, customerId, true);
   db.prepare("UPDATE carts SET wilaya_code = ?, updated_at = datetime('now') WHERE id = ?").run(wilaya.code, cart.id);
   const refreshed = db.prepare('SELECT * FROM carts WHERE id = ?').get(cart.id);
-  return { cart: buildCartResponse(db, refreshed) };
+  return { cart: buildCartResponse(db, refreshed, { persistCleanup: true }) };
 }
 
 module.exports = {

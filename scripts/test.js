@@ -2,6 +2,26 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+
+const REPO_ROOT = path.resolve(__dirname, '..');
+if (process.env.NODE_ENV === 'production') {
+  console.error('Refus de lancer scripts/test.js en NODE_ENV=production.');
+  process.exit(1);
+}
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'linens-test-'));
+const dbFile = path.join(tmpDir, 'test.db');
+process.env.DB_PATH = dbFile;
+process.env.BBH_UPLOADS_DIR = path.join(tmpDir, 'uploads', 'products');
+process.env.BBH_CMS_UPLOADS_DIR = path.join(tmpDir, 'uploads', 'cms');
+process.env.APP_SECRET = 'functional-test-secret-key-at-least-32-chars-2026';
+
+const realDbDir = path.resolve(REPO_ROOT, 'database');
+if (path.resolve(process.env.DB_PATH).startsWith(realDbDir + path.sep)) {
+  console.error('Refus d’exécuter les tests sur le dossier database/ de production.');
+  process.exit(1);
+}
+
 const { openSqlite } = require('../database/database');
 const { runMigrations } = require('./migrate');
 const { hashPassword } = require('../src/utils/crypto');
@@ -70,8 +90,6 @@ class TestClient {
 }
 
 async function runTests() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'linens-test-'));
-  const dbFile = path.join(tmpDir, 'test.db');
   const db = openSqlite(dbFile);
   runMigrations(db);
 
@@ -169,14 +187,14 @@ async function runTests() {
       full_name: 'Amira Benali',
       email: 'amira@example.dz',
       phone: '0550112233',
-      password: 'Password123',
-      confirm_password: 'Password123',
+      password: 'BbhCust2026!',
+      confirm_password: 'BbhCust2026!',
     });
     assert.equal(r.status, 201);
     assert.ok(r.data.customer.id);
     const dbCustA = db.prepare('SELECT password_hash FROM customers WHERE email = ?').get('amira@example.dz');
     assert.ok(dbCustA.password_hash.startsWith('$2'));
-    assert.notEqual(dbCustA.password_hash, 'Password123');
+    assert.notEqual(dbCustA.password_hash, 'BbhCust2026!');
     check('Inscription client + hachage bcrypt vérifié en base', true);
 
     // Duplicate email rejected
@@ -184,8 +202,8 @@ async function runTests() {
       full_name: 'Dup',
       email: 'amira@example.dz',
       phone: '0550998877',
-      password: 'Password123',
-      confirm_password: 'Password123',
+      password: 'BbhCust2026!',
+      confirm_password: 'BbhCust2026!',
     });
     assert.equal(r.status, 409);
     check('Doublon e-mail rejeté (409)', true);
@@ -197,7 +215,7 @@ async function runTests() {
     // Simulate visitor logging in as Amira (custA's credentials) using visitor2's cookie jar!
     r = await visitor2.req('POST', '/api/auth/login', {
       email: 'amira@example.dz',
-      password: 'Password123',
+      password: 'BbhCust2026!',
     });
     assert.equal(r.status, 200);
     r = await visitor2.req('GET', '/api/cart');
@@ -254,8 +272,8 @@ async function runTests() {
       full_name: 'Karim Zidi',
       email: 'karim@example.dz',
       phone: '0661223344',
-      password: 'Password123',
-      confirm_password: 'Password123',
+      password: 'BbhCust2026!',
+      confirm_password: 'BbhCust2026!',
     });
     r = await custB.req('GET', `/api/orders/${order1.id}`);
     assert.equal(r.status, 404);
@@ -283,9 +301,9 @@ async function runTests() {
     r = await custB.req('DELETE', `/api/addresses/${addrId}`);
     assert.equal(r.status, 404); // IDOR protection on addresses
     r = await visitor2.req('PUT', '/api/account/password', {
-      current_password: 'Password123',
-      new_password: 'NewPassword456',
-      confirm_password: 'NewPassword456',
+      current_password: 'BbhCust2026!',
+      new_password: 'NewBbhPassword456!',
+      confirm_password: 'NewBbhPassword456!',
     });
     assert.equal(r.status, 200);
     check('Compte client : profil, adresse, mot de passe et anti-IDOR adresses', true);
@@ -374,7 +392,7 @@ async function runTests() {
     assert.equal(r.status, 404);
     check('CRUD produit admin + répercussion immédiate sur la boutique', true);
 
-    // 16. Order lifecycle & stock deduction / no double deduction / cancellation restore
+    // 16. Order lifecycle & stock deduction / no double deduction / terminal Livrée & cancellation restore
     const stockBefore = (await visitor.req('GET', '/api/products/p5')).data.product.stock; // 40
     await admin.req('PUT', `/api/admin/orders/${order1.id}/status`, { status: 'Confirmée' });
     const stockAfterConfirm = (await visitor.req('GET', '/api/products/p5')).data.product.stock;
@@ -386,44 +404,60 @@ async function runTests() {
     const stockAfterShipped = (await visitor.req('GET', '/api/products/p5')).data.product.stock;
     assert.equal(stockAfterShipped, stockBefore - 2);
 
-    // Cancel order -> stock restored!
-    await admin.req('PUT', `/api/admin/orders/${order1.id}/status`, { status: 'Annulée' });
-    const stockAfterCancel = (await visitor.req('GET', '/api/products/p5')).data.product.stock;
-    assert.equal(stockAfterCancel, stockBefore);
-    check('Gestion stock commandes : déduction unique et restauration si annulée', true);
+    // Delivered order (Livrée) is terminal: cannot cancel or revert & never restores stock
+    const cancelDelivered = await admin.req('PUT', `/api/admin/orders/${order1.id}/status`, { status: 'Annulée' });
+    assert.equal(cancelDelivered.status, 409);
+    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore - 2);
+
+    // Cancel a non-delivered confirmed order -> stock restored!
+    await visitor2.req('POST', '/api/cart/items', { product_id: 'p5', quantity: 2 });
+    const ord2Res = await visitor2.req('POST', '/api/orders', {
+      customer_name: 'Amira Benali',
+      customer_phone: '0550112234',
+      wilaya_code: 16,
+      delivery_address: 'Rue Test Annulation 12',
+    });
+    assert.equal(ord2Res.status, 201);
+    const order2 = ord2Res.data.order;
+    await admin.req('PUT', `/api/admin/orders/${order2.id}/status`, { status: 'Confirmée' });
+    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore - 4);
+    await admin.req('PUT', `/api/admin/orders/${order2.id}/status`, { status: 'Annulée' });
+    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore - 2);
+    check('Gestion stock commandes : déduction unique, Livrée terminale et restauration si annulée', true);
 
     // 17. Admin customers management (never leaks password_hash)
     r = await admin.req('GET', '/api/admin/customers?search=amira');
     assert.equal(r.status, 200);
     assert.equal(r.data.customers.length, 1);
     assert.equal(r.data.customers[0].password_hash, undefined);
-    assert.equal(r.data.customers[0].order_count, 1);
+    assert.equal(r.data.customers[0].order_count, 2);
     r = await admin.req('GET', `/api/admin/customers/${r.data.customers[0].id}`);
     assert.equal(r.status, 200);
-    assert.equal(r.data.orders.length, 1);
+    assert.equal(r.data.orders.length, 2);
     assert.equal(r.data.addresses.length, 1);
     const custAId = r.data.customer.id;
     check('Gestion clients admin (recherche, profil, commandes, aucun hash exposé)', true);
 
-    // 17a. Client & order protection, cancellation, and safe deletion (no orphans)
+    // 17a. Client & order protection, cancellation, reopening, and safe deletion (no orphans)
     // Client with associated order CANNOT be deleted
     r = await admin.req('DELETE', `/api/admin/customers/${custAId}`);
     assert.equal(r.status, 409);
 
-    // Non-cancelled order CANNOT be deleted directly
-    r = await admin.req('PUT', `/api/admin/orders/${order1.id}/status`, { status: 'Confirmée' });
+    // Non-cancelled order CANNOT be deleted directly (reopen order2 Annulée -> Confirmée re-deducts stock)
+    r = await admin.req('PUT', `/api/admin/orders/${order2.id}/status`, { status: 'Confirmée' });
     assert.equal(r.status, 200);
-    r = await admin.req('DELETE', `/api/admin/orders/${order1.id}`);
+    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore - 4);
+    r = await admin.req('DELETE', `/api/admin/orders/${order2.id}`);
     assert.equal(r.status, 409);
 
-    // Cancel order restores stock, then cancelled order CAN be deleted cleanly (cascade order_items)
-    r = await admin.req('PUT', `/api/admin/orders/${order1.id}/status`, { status: 'Annulée' });
+    // Cancel order2 restores stock, then cancelled order CAN be deleted cleanly (cascade order_items)
+    r = await admin.req('PUT', `/api/admin/orders/${order2.id}/status`, { status: 'Annulée' });
     assert.equal(r.status, 200);
-    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore);
-    r = await admin.req('DELETE', `/api/admin/orders/${order1.id}`);
+    assert.equal((await visitor.req('GET', '/api/products/p5')).data.product.stock, stockBefore - 2);
+    r = await admin.req('DELETE', `/api/admin/orders/${order2.id}`);
     assert.equal(r.status, 200);
-    assert.equal((await admin.req('GET', `/api/admin/orders/${order1.id}`)).status, 404);
-    assert.equal(db.prepare('SELECT COUNT(*) AS cnt FROM order_items WHERE order_id = ?').get(order1.id).cnt, 0);
+    assert.equal((await admin.req('GET', `/api/admin/orders/${order2.id}`)).status, 404);
+    assert.equal(db.prepare('SELECT COUNT(*) AS cnt FROM order_items WHERE order_id = ?').get(order2.id).cnt, 0);
 
     // Client without orders CAN be deleted cleanly (including sessions, no orphans)
     const allCusts = (await admin.req('GET', '/api/admin/customers')).data.customers;

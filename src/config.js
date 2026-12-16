@@ -27,20 +27,31 @@ function loadEnv() {
 
 loadEnv();
 
-const DB_PATH = path.resolve(ROOT_DIR, process.env.DB_PATH || './database/store.db');
-const UPLOADS_DIR = path.join(ROOT_DIR, 'uploads', 'products');
-const CMS_UPLOADS_DIR = path.join(ROOT_DIR, 'uploads', 'cms');
-const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
-
-const NODE_ENV = process.env.NODE_ENV || 'development';
+const ALLOWED_NODE_ENVS = new Set(['development', 'production', 'test']);
+const NODE_ENV = String(process.env.NODE_ENV || 'development').trim();
+if (!ALLOWED_NODE_ENVS.has(NODE_ENV)) {
+  throw new Error(
+    `CONFIGURATION INVALIDE : NODE_ENV="${NODE_ENV}" non pris en charge (valeurs autorisées : development, production, test).`
+  );
+}
 const IS_PROD = NODE_ENV === 'production';
 
-// Ephemeral fallback secret for local dev if .env is not configured yet
+const DB_PATH = path.resolve(ROOT_DIR, process.env.DB_PATH || './database/store.db');
+const UPLOADS_DIR = path.resolve(ROOT_DIR, process.env.BBH_UPLOADS_DIR || './uploads/products');
+const CMS_UPLOADS_DIR = path.resolve(ROOT_DIR, process.env.BBH_CMS_UPLOADS_DIR || './uploads/cms');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+
+function isWeakSecret(secret) {
+  if (!secret || secret.length < 32) return true;
+  if (/^(?:change[-_]|replace[-_]|example|your[-_]|secret|dev[-_]|test[-_]|<)/i.test(secret)) return true;
+  if (/^([a-z0-9])\1+$/i.test(secret)) return true;
+  return new Set(secret).size < 10;
+}
+
 const RAW_SECRET = String(process.env.APP_SECRET || '').trim();
-const WEAK_PLACEHOLDER = 'change-this-secret-to-a-long-random-string-in-production';
-if (IS_PROD && (!RAW_SECRET || RAW_SECRET === WEAK_PLACEHOLDER || RAW_SECRET.length < 32)) {
+if (IS_PROD && isWeakSecret(RAW_SECRET)) {
   throw new Error(
-    'CONFIGURATION DE SÉCURITÉ INVALIDE : APP_SECRET doit être défini avec au moins 32 caractères aléatoires en production.'
+    'CONFIGURATION DE SÉCURITÉ INVALIDE : APP_SECRET doit être un secret aléatoire unique d’au moins 32 caractères en production (aucun placeholder autorisé).'
   );
 }
 const APP_SECRET = RAW_SECRET || crypto.randomBytes(32).toString('hex');
@@ -124,6 +135,16 @@ function validateAppOrigin(rawOrigin, isProd) {
   return parsed.origin;
 }
 
+function parseIntEnv(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || String(raw).trim() === '') return fallback;
+  const n = Number(String(raw).trim());
+  if (!Number.isInteger(n) || n < min || n > max) {
+    throw new Error(`CONFIGURATION INVALIDE : ${name} doit être un entier entre ${min} et ${max}.`);
+  }
+  return n;
+}
+
 const { trustProxy: TRUST_PROXY, trustedProxies: RAW_TRUSTED_PROXIES } = validateProxyConfig(
   process.env.TRUST_PROXY,
   process.env.TRUSTED_PROXIES
@@ -133,15 +154,16 @@ const APP_ORIGIN = validateAppOrigin(process.env.APP_ORIGIN, IS_PROD);
 if (!IS_PROD && /^https:\/\//i.test(APP_ORIGIN)) {
   console.warn('[SECURITY CONFIG] APP_ORIGIN utilise HTTPS alors que NODE_ENV !== "production" — activez NODE_ENV=production pour émettre HSTS et les cookies Secure.');
 }
-const HOST = process.env.HOST || '127.0.0.1';
+const HOST = String(process.env.HOST || '127.0.0.1').trim() || '127.0.0.1';
 if (IS_PROD && HOST === '0.0.0.0' && TRUST_PROXY) {
   console.warn('[SECURITY CONFIG] HOST=0.0.0.0 avec TRUST_PROXY=true en production : utilisez HOST=127.0.0.1 derrière le reverse proxy local.');
 }
 
-const ANONYMOUS_CART_TTL_HOURS = Math.max(1, Number(process.env.ANONYMOUS_CART_TTL_HOURS) || 24 * 30);
-const RATE_LIMIT_WINDOW_MS = Math.max(100, Number(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000);
-const SESSION_TTL_HOURS = Math.max(1, Number(process.env.SESSION_TTL_HOURS) || 168);
-const ADMIN_SESSION_TTL_HOURS = Math.max(1, Number(process.env.ADMIN_SESSION_TTL_HOURS) || 12);
+const PORT = parseIntEnv('PORT', 3000, 1, 65535);
+const ANONYMOUS_CART_TTL_HOURS = parseIntEnv('ANONYMOUS_CART_TTL_HOURS', 24 * 30, 1, 24 * 365);
+const RATE_LIMIT_WINDOW_MS = parseIntEnv('RATE_LIMIT_WINDOW_MS', 15 * 60 * 1000, 100, 24 * 3600 * 1000);
+const SESSION_TTL_HOURS = parseIntEnv('SESSION_TTL_HOURS', 168, 1, 24 * 90);
+const ADMIN_SESSION_TTL_HOURS = parseIntEnv('ADMIN_SESSION_TTL_HOURS', 12, 1, 72);
 
 module.exports = {
   ROOT_DIR,
@@ -149,7 +171,7 @@ module.exports = {
   UPLOADS_DIR,
   CMS_UPLOADS_DIR,
   DB_PATH,
-  PORT: Number(process.env.PORT) || 3000,
+  PORT,
   HOST,
   NODE_ENV,
   IS_PROD,
@@ -165,4 +187,5 @@ module.exports = {
   MAX_PRODUCT_IMAGES: 6,
   validateAppOrigin,
   validateProxyConfig,
+  isWeakSecret,
 };

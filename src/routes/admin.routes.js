@@ -1,5 +1,5 @@
 const { sendJson, sendError, readJsonBody, parseCookies, getClientIp } = require('../utils/http');
-const { verifyPasswordConstantTime } = require('../utils/crypto');
+const { verifyPasswordConstantTimeAsync } = require('../utils/crypto');
 const { cleanText, safeNum } = require('../utils/validate');
 const { getWilayasFromDb } = require('../utils/wilayas');
 const { logSecurityEvent, maskEmail } = require('../utils/securityLog');
@@ -13,7 +13,12 @@ const {
   requireAdmin,
 } = require('../middleware/auth');
 const { verifyOrigin, verifyCsrf } = require('../middleware/csrf');
-const { adminLoginLimiter, adminAccountLimiter, adminUploadLimiter } = require('../middleware/rateLimit');
+const {
+  adminLoginLimiter,
+  adminPairLimiter,
+  adminAccountLimiter,
+  adminUploadLimiter,
+} = require('../middleware/rateLimit');
 const PRODUCT_ID_RE = /^[a-zA-Z0-9_-]{1,40}$/;
 const {
   listAdminProducts,
@@ -21,7 +26,7 @@ const {
   updateProduct,
   deleteProduct,
 } = require('../services/product.service');
-const { formatOrderWithItems, updateOrderStatus, deleteOrder } = require('../services/order.service');
+const { formatOrderWithItems, formatOrdersWithItems, updateOrderStatus, deleteOrder } = require('../services/order.service');
 const { handleProductImageUpload, handleCmsImageUpload } = require('../services/upload.service');
 const {
   listAdminContent,
@@ -31,6 +36,14 @@ const {
   updatePromoBanner,
   deletePromoBanner,
 } = require('../services/content.service');
+
+function parsePagination(searchParams, defaultLimit = 200, maxLimit = 500) {
+  const rawLimit = safeNum(searchParams.get('limit'));
+  const rawOffset = safeNum(searchParams.get('offset'));
+  const limit = Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, maxLimit) : defaultLimit;
+  const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  return { limit, offset };
+}
 
 function auditAdminAction(req, auth, action, extra = {}) {
   logSecurityEvent('ADMIN_ACTION', {
@@ -58,28 +71,34 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
 
   if (pathname === '/api/admin/login' && req.method === 'POST') {
     if (!verifyOrigin(req)) return sendError(res, 403, 'Origine non autorisée.');
-    if (!adminLoginLimiter.check(req, res, 'admin_login')) return true;
+    if (!adminLoginLimiter.isIpBlocked(req, res, 'admin_login')) return true;
 
     const body = await readJsonBody(req);
     const identifier = cleanText(body.identifier || body.email || body.username, 160);
     const password = typeof body.password === 'string' ? body.password : '';
 
     if (!identifier || !password) {
+      adminLoginLimiter.recordIpFailure(req, 'admin_login');
       return sendError(res, 400, 'Identifiant et mot de passe requis.');
     }
 
-    if (!adminAccountLimiter.checkIdentifier(req, res, 'admin_login_acct', identifier)) return true;
+    if (!adminPairLimiter.isPairBlocked(req, res, 'admin_login_pair', identifier)) return true;
+    if (!adminAccountLimiter.isIdentifierBlocked(req, res, 'admin_login_acct', identifier)) return true;
 
     const row = db
       .prepare('SELECT * FROM admins WHERE email = ? COLLATE NOCASE OR username = ?')
       .get(identifier, identifier);
 
-    if (!verifyPasswordConstantTime(password, row?.password_hash)) {
+    const ok = await verifyPasswordConstantTimeAsync(password, row?.password_hash);
+    if (!ok) {
+      adminLoginLimiter.recordIpFailure(req, 'admin_login');
+      adminPairLimiter.recordPairFailure(req, 'admin_login_pair', identifier);
+      adminAccountLimiter.recordIdentifierFailure('admin_login_acct', identifier);
       logSecurityEvent('ADMIN_LOGIN_FAIL', { identifier: maskEmail(identifier), ip: getClientIp(req) });
       return sendError(res, 401, 'Identifiants administrateur invalides.');
     }
 
-    adminLoginLimiter.reset(req, 'admin_login');
+    adminPairLimiter.resetPair(req, 'admin_login_pair', identifier);
     adminAccountLimiter.resetIdentifier('admin_login_acct', identifier);
     const { rawToken, csrfToken } = rotateSession(db, req, ADMIN_COOKIE, row.id, 'admin');
     setSessionCookie(res, ADMIN_COOKIE, rawToken);
@@ -149,10 +168,10 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       .prepare('SELECT id, name, category, stock, price, is_active FROM products WHERE stock <= 5 ORDER BY stock ASC, name ASC')
       .all();
 
-    const recentOrders = db
+    const recentOrderRows = db
       .prepare('SELECT * FROM orders ORDER BY created_at DESC, id DESC LIMIT 8')
-      .all()
-      .map((o) => formatOrderWithItems(db, o));
+      .all();
+    const recentOrders = formatOrdersWithItems(db, recentOrderRows);
 
     return sendJson(res, 200, {
       stats: {
@@ -223,6 +242,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
   if (pathname === '/api/admin/orders' && req.method === 'GET') {
     const status = searchParams.get('status') || '';
     const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const { limit, offset } = parsePagination(searchParams, 200, 500);
     const where = ['1 = 1'];
     const params = [];
 
@@ -238,18 +258,20 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       params.push(q, q, q, q);
     }
 
+    const total = db.prepare(`SELECT COUNT(*) AS cnt FROM orders o WHERE ${where.join(' AND ')}`).get(...params).cnt;
     const rows = db
       .prepare(
         `SELECT o.*, c.email AS customer_email
          FROM orders o
          LEFT JOIN customers c ON c.id = o.customer_id
          WHERE ${where.join(' AND ')}
-         ORDER BY o.created_at DESC, o.id DESC`
+         ORDER BY o.created_at DESC, o.id DESC
+         LIMIT ? OFFSET ?`
       )
-      .all(...params);
+      .all(...params, limit, offset);
 
-    const orders = rows.map((o) => formatOrderWithItems(db, o));
-    return sendJson(res, 200, { orders });
+    const orders = formatOrdersWithItems(db, rows);
+    return sendJson(res, 200, { orders, total, limit, offset });
   }
 
   if (pathname.startsWith('/api/admin/orders/') && pathname.endsWith('/status') && req.method === 'PUT') {
@@ -294,6 +316,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
   // Customers management (never expose password_hash!)
   if (pathname === '/api/admin/customers' && req.method === 'GET') {
     const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const { limit, offset } = parsePagination(searchParams, 200, 500);
     const where = ['1 = 1'];
     const params = [];
     if (search) {
@@ -302,6 +325,7 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       params.push(q, q, q);
     }
 
+    const total = db.prepare(`SELECT COUNT(*) AS cnt FROM customers c WHERE ${where.join(' AND ')}`).get(...params).cnt;
     const customers = db
       .prepare(
         `SELECT
@@ -312,11 +336,12 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
          LEFT JOIN orders o ON o.customer_id = c.id
          WHERE ${where.join(' AND ')}
          GROUP BY c.id
-         ORDER BY c.created_at DESC, c.id DESC`
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT ? OFFSET ?`
       )
-      .all(...params);
+      .all(...params, limit, offset);
 
-    return sendJson(res, 200, { customers });
+    return sendJson(res, 200, { customers, total, limit, offset });
   }
 
   if (pathname.startsWith('/api/admin/customers/') && req.method === 'GET') {
@@ -332,10 +357,10 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       .prepare('SELECT * FROM customer_addresses WHERE customer_id = ? ORDER BY is_default DESC, id DESC')
       .all(custId);
 
-    const orders = db
+    const orderRows = db
       .prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC, id DESC')
-      .all(custId)
-      .map((o) => formatOrderWithItems(db, o));
+      .all(custId);
+    const orders = formatOrdersWithItems(db, orderRows);
 
     return sendJson(res, 200, { customer, addresses, orders });
   }
@@ -369,14 +394,18 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
   // Newsletter subscribers management
   if (pathname === '/api/admin/newsletter' && req.method === 'GET') {
     const search = (searchParams.get('search') || '').trim().toLowerCase();
+    const { limit, offset } = parsePagination(searchParams, 500, 1000);
+    const total = search
+      ? db.prepare('SELECT COUNT(*) AS cnt FROM newsletter_subscribers WHERE LOWER(email) LIKE ?').get(`%${search}%`).cnt
+      : db.prepare('SELECT COUNT(*) AS cnt FROM newsletter_subscribers').get().cnt;
     const rows = search
       ? db
-          .prepare('SELECT id, email, created_at FROM newsletter_subscribers WHERE LOWER(email) LIKE ? ORDER BY created_at DESC, id DESC')
-          .all(`%${search}%`)
+          .prepare('SELECT id, email, created_at FROM newsletter_subscribers WHERE LOWER(email) LIKE ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
+          .all(`%${search}%`, limit, offset)
       : db
-          .prepare('SELECT id, email, created_at FROM newsletter_subscribers ORDER BY created_at DESC, id DESC')
-          .all();
-    return sendJson(res, 200, { subscribers: rows });
+          .prepare('SELECT id, email, created_at FROM newsletter_subscribers ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
+          .all(limit, offset);
+    return sendJson(res, 200, { subscribers: rows, total, limit, offset });
   }
 
   if (pathname.startsWith('/api/admin/newsletter/') && req.method === 'DELETE') {
@@ -472,7 +501,21 @@ async function handleAdminRoutes(db, req, res, pathname, searchParams) {
       for (const k of textKeys) {
         if (body[k] !== undefined) {
           let val = cleanText(body[k], 240);
-          if (k === 'instagram_url' && val) {
+          if (k === 'whatsapp_number') {
+            const digits = val.replace(/\D/g, '');
+            if (!digits || digits.length < 8 || digits.length > 15) {
+              const err = new Error('Numéro WhatsApp invalide (8 à 15 chiffres attendus, ex : 213560651917).');
+              err.statusCode = 400;
+              throw err;
+            }
+            val = digits;
+          } else if (k === 'contact_phone' && val) {
+            if (!/^[0-9+\s.·()/-]{6,80}$/.test(val)) {
+              const err = new Error('Numéro de téléphone de contact invalide.');
+              err.statusCode = 400;
+              throw err;
+            }
+          } else if (k === 'instagram_url' && val) {
             if (val.includes('\\')) {
               val = '';
             } else {

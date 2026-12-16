@@ -7,29 +7,16 @@
   const ORDER_STATUSES = ['Nouvelle', 'Confirmée', 'Expédiée', 'Livrée', 'Annulée'];
   const CATEGORIES = ['Bain', 'Lit', 'Déco', 'Kids'];
 
-  const FALLBACK_BY_ID = {
-    p1:  'https://images.unsplash.com/photo-1759722667762-6ca081ea1844?w=300&q=75',
-    p2:  'https://images.unsplash.com/photo-1576909023157-8cfea9e53818?w=300&q=75',
-    p3:  'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?w=300&q=75',
-    p4:  'https://images.unsplash.com/photo-1508882626481-75955d087f59?w=300&q=75',
-    p5:  'https://images.unsplash.com/photo-1779209219001-c71bb71f6410?w=300&q=75',
-    p6:  'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=300&q=75',
-    p7:  'https://images.unsplash.com/photo-1566665797739-1674de7a421a?w=300&q=75',
-    p8:  'https://images.unsplash.com/photo-1540518614846-7eded433c457?w=300&q=75',
-    p9:  'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=300&q=75',
-    p10: 'https://images.unsplash.com/photo-1519710164239-da123dc03ef4?w=300&q=75',
-  };
-  const FALLBACK_BY_CAT = {
-    Bain: 'https://images.unsplash.com/photo-1779209219001-c71bb71f6410?w=300&q=75',
-    Lit:  'https://images.unsplash.com/photo-1578683010236-d716f9a3f461?w=300&q=75',
-    Déco: 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?w=300&q=75',
-    Kids: 'https://images.unsplash.com/photo-1508882626481-75955d087f59?w=300&q=75',
-  };
-
   function getThumbUrl(p) {
     if (p.img) return safeImgUrl(p.img);
     if (Array.isArray(p.images) && p.images.length) return safeImgUrl(p.images[0]);
-    return FALLBACK_BY_ID[p.id] || FALLBACK_BY_CAT[p.category] || 'https://images.unsplash.com/photo-1616594039964-ae9021a400a0?w=300&q=75';
+    return '';
+  }
+
+  function renderThumbHtml(p, extraClass = '') {
+    const src = getThumbUrl(p);
+    const cls = extraClass ? `thumb-sm ${extraClass}` : 'thumb-sm';
+    return src ? `<img class="${cls}" src="${esc(src)}" alt="${esc(p.name || '')}">` : `<div class="${cls} img-placeholder-bg" aria-hidden="true"></div>`;
   }
 
   const TAB_META = {
@@ -255,7 +242,7 @@
                         const st = toInt(p.stock);
                         return `<tr>
                           <td class="adm-item-cell">
-                            <img class="thumb-sm adm-thumb-xs" src="${esc(getThumbUrl(full))}" alt="">
+                            ${renderThumbHtml(full, 'adm-thumb-xs')}
                             <div><b>${esc(p.name)}</b><br><small class="txt-muted">${esc(p.category)} · ${fmt(p.price)}</small></div>
                           </td>
                           <td><b class="${st <= 0 ? 'txt-danger' : 'txt-gold2'}">${st}</b></td>
@@ -270,7 +257,7 @@
                       .map(
                         (p) => `<tr>
                           <td class="adm-item-cell">
-                            <img class="thumb-sm adm-thumb-xs" src="${esc(getThumbUrl(p))}" alt="">
+                            ${renderThumbHtml(p, 'adm-thumb-xs')}
                             <div><b>${esc(p.name)}</b><br><small class="txt-muted">${esc(p.category)}</small></div>
                           </td>
                           <td><b>${fmt(p.price)}</b></td>
@@ -349,11 +336,11 @@
                     .map(
                       (p) => `
                   <tr>
-                    <td><img class="thumb-sm" src="${esc(getThumbUrl(p))}" alt="${esc(p.name)}"></td>
+                    <td>${renderThumbHtml(p)}</td>
                     <td>
                       <b>${esc(p.name)}</b>
                       ${p.is_new ? '<span class="status-badge st-Nouvelle ml-6">Nouveau</span>' : ''}
-                      <br><small class="txt-muted">ID : ${esc(p.id)}${p.img ? '' : ' · Photo éditoriale'}</small>
+                      <br><small class="txt-muted">ID : ${esc(p.id)}${p.img ? '' : ' · Sans photo'}</small>
                     </td>
                     <td>${esc(p.category)}</td>
                     <td><b>${fmt(p.price)}</b></td>
@@ -509,7 +496,7 @@
             </div>
           </div>`
           )
-          .join('') || '<p class="fs-12 txt-muted">Aucune photo personnalisée (la photo éditoriale par défaut reste affichée).</p>';
+          .join('') || '<p class="fs-12 txt-muted">Aucune photo téléversée (un espace neutre s’affichera tant qu’aucune photo n’est ajoutée).</p>';
 
       document.querySelectorAll('[data-main-img]').forEach((b) => {
         b.onclick = () => {

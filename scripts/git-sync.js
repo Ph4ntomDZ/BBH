@@ -3,11 +3,13 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
+const MAX_SCAN_BYTES = 2 * 1024 * 1024;
+const MAX_GIT_BUFFER = 32 * 1024 * 1024;
 
 const FORBIDDEN_PATH_PATTERNS = [
   /(^|\/)\.env$/i,
   /(^|\/)\.env\.(?!example$|production\.example$).+/i,
-  /\.(db|db-wal|db-shm|sqlite|sqlite3|bak|age|enc|pem|key|log|tmp)$/i,
+  /\.(db|db-wal|db-shm|sqlite|sqlite3|bak|age|enc|pem|key|p12|pfx|kdbx|ovpn|log|tmp)$/i,
   /^backups\//i,
   /^node_modules\//i,
   /^uploads\/products\/(?!\.gitkeep$).+/i,
@@ -20,16 +22,22 @@ const SECRET_VALUE_PATTERNS = [
   { name: 'GitHub token', re: /\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}\b/ },
   { name: 'AWS access key', re: /\bAKIA[0-9A-Z]{16}\b/ },
   { name: 'Stripe live key', re: /\bsk_live_[0-9a-zA-Z]{16,}\b/ },
+  { name: 'Slack token', re: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/ },
   {
-    name: 'Real APP_SECRET assignment',
-    re: /(?:^|\n)\s*APP_SECRET\s*=\s*(?!REPLACE_|change-this|['"`\s]|$)[A-Za-z0-9+/_-]{16,}/,
+    name: 'Database connection URL with credentials',
+    re: /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:/\s]+:[^@\s]+@/i,
+  },
+  {
+    name: 'Credential assignment',
+    re: /(?:^|\n)\s*(?:APP_SECRET|DB_PASSWORD|ADMIN_PASSWORD|API_KEY|AUTH_TOKEN)\s*=\s*(?!REPLACE_|change-this|YOUR_|EXAMPLE|<|['"`\s]|$)[A-Za-z0-9+/_-]{16,}/,
   },
 ];
 
 function runGit(args, opts = {}) {
   return execFileSync('git', args, {
     cwd: ROOT,
-    encoding: 'utf8',
+    encoding: opts.buffer ? undefined : 'utf8',
+    maxBuffer: MAX_GIT_BUFFER,
     stdio: opts.inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
   });
 }
@@ -59,15 +67,25 @@ function parsePorcelainStatus() {
     const x = entry[0];
     const y = entry[1];
     const filePath = entry.slice(3);
-    if (x === 'R' || x === 'C') i++; // skip old rename path in -z output
+    if (x === 'R' || x === 'C') i++;
     if (x === '?' && y === '?') {
       untracked.push(filePath);
     } else {
-      if (x !== ' ' && x !== '?') staged.push(filePath);
-      if (y !== ' ' && y !== '?') trackedModified.push(filePath);
+      if (x !== ' ' && x !== '?' && x !== 'D') staged.push(filePath);
+      if (y !== ' ' && y !== '?' && y !== 'D') trackedModified.push(filePath);
     }
   }
   return { trackedModified, untracked, staged };
+}
+
+function readStagedBlob(relPath) {
+  try {
+    const buf = runGit(['show', `:${relPath}`], { buffer: true });
+    if (buf.length > MAX_SCAN_BYTES) return '';
+    return buf.toString('utf8');
+  } catch {
+    return '';
+  }
 }
 
 function runNodeTest(scriptRelPath) {
@@ -104,7 +122,7 @@ function main() {
     );
   }
 
-  const { trackedModified, untracked, staged } = parsePorcelainStatus();
+  const { trackedModified, untracked } = parsePorcelainStatus();
 
   if (stageSafe) {
     const safeToAdd = [...trackedModified, ...untracked].filter((p) => !isForbiddenPath(p));
@@ -120,23 +138,24 @@ function main() {
   const afterStage = parsePorcelainStatus();
   const stagedFiles = afterStage.staged;
 
+  // Always scan actual staged index blobs (not just working tree on disk)
   for (const p of stagedFiles) {
     if (isForbiddenPath(p)) {
       throw new Error(`Forbidden sensitive/binary path is staged: ${p}`);
     }
-    const full = path.join(ROOT, p);
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
-      const content = fs.readFileSync(full, 'utf8');
-      scanTextForSecrets(content, p);
+    const stagedText = readStagedBlob(p);
+    if (stagedText) {
+      scanTextForSecrets(stagedText, `staged:${p}`);
     }
   }
 
+  // Also scan unstaged modified/untracked files before running tests
   const candidateToScan = [...afterStage.trackedModified, ...afterStage.untracked].filter(
     (p) => !isForbiddenPath(p)
   );
   for (const p of candidateToScan) {
     const full = path.join(ROOT, p);
-    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+    if (fs.existsSync(full) && fs.statSync(full).isFile() && fs.statSync(full).size <= MAX_SCAN_BYTES) {
       const content = fs.readFileSync(full, 'utf8');
       scanTextForSecrets(content, p);
     }

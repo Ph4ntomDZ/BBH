@@ -5,6 +5,13 @@ const { formatProduct } = require('./product.service');
 
 const ORDER_STATUSES = ['Nouvelle', 'Confirmée', 'Expédiée', 'Livrée', 'Annulée'];
 const STOCK_DEDUCTED_STATUSES = new Set(['Confirmée', 'Expédiée', 'Livrée']);
+const ALLOWED_ORDER_TRANSITIONS = {
+  Nouvelle: new Set(['Nouvelle', 'Confirmée', 'Annulée']),
+  Confirmée: new Set(['Confirmée', 'Expédiée', 'Livrée', 'Annulée']),
+  Expédiée: new Set(['Expédiée', 'Livrée', 'Annulée']),
+  Livrée: new Set(['Livrée']),
+  Annulée: new Set(['Annulée', 'Nouvelle', 'Confirmée']),
+};
 const MAX_ITEM_QTY = 100;
 const MAX_ORDER_ITEMS = 50;
 
@@ -23,6 +30,32 @@ function formatOrderWithItems(db, order) {
   if (!order) return null;
   const items = db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY id ASC').all(order.id);
   return { ...order, items };
+}
+
+function formatOrdersWithItems(db, orders) {
+  if (!Array.isArray(orders) || orders.length === 0) return [];
+  const ids = orders.map((o) => Number(o.id)).filter((id) => Number.isInteger(id) && id > 0);
+  if (ids.length === 0) return orders.map((o) => ({ ...o, items: [] }));
+
+  const byOrderId = new Map();
+  // Batch in chunks of 400 to stay well below SQLite max variable limits
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const placeholders = chunk.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY order_id ASC, id ASC`)
+      .all(...chunk);
+    for (const item of rows) {
+      let arr = byOrderId.get(item.order_id);
+      if (!arr) {
+        arr = [];
+        byOrderId.set(item.order_id, arr);
+      }
+      arr.push(item);
+    }
+  }
+
+  return orders.map((o) => ({ ...o, items: byOrderId.get(o.id) || [] }));
 }
 
 function createOrder(db, customer, body) {
@@ -102,7 +135,7 @@ function createOrder(db, customer, body) {
 
         const prodRow = db.prepare('SELECT * FROM products WHERE id = ? AND is_active = 1').get(reqItem.product_id);
         if (!prodRow) {
-          const err = new Error(`Produit introuvable ou indisponible (${reqItem.product_id}).`);
+          const err = new Error('Produit introuvable ou indisponible.');
           err.statusCode = 400;
           throw err;
         }
@@ -196,7 +229,11 @@ function createOrder(db, customer, body) {
 
     return { order };
   } catch (err) {
-    return { error: err.message || 'Erreur lors de la création de la commande.', status: err.statusCode || 500 };
+    if (err.statusCode && err.statusCode < 500) {
+      return { error: err.message, status: err.statusCode };
+    }
+    console.error('[ORDER CREATE ERROR]', err.message);
+    return { error: 'Erreur lors de la création de la commande.', status: 500 };
   }
 }
 
@@ -212,6 +249,21 @@ function updateOrderStatus(db, orderId, newStatus) {
         const err = new Error('Commande introuvable.');
         err.statusCode = 404;
         throw err;
+      }
+
+      const allowedNext = ALLOWED_ORDER_TRANSITIONS[order.status];
+      if (!allowedNext || !allowedNext.has(newStatus)) {
+        const msg =
+          order.status === 'Livrée'
+            ? 'Transition interdite : une commande déjà livrée ne peut pas être annulée ou modifiée.'
+            : `Transition de statut non autorisée (${order.status} → ${newStatus}).`;
+        const err = new Error(msg);
+        err.statusCode = 409;
+        throw err;
+      }
+
+      if (order.status === newStatus) {
+        return formatOrderWithItems(db, order);
       }
 
       const items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
@@ -263,7 +315,11 @@ function updateOrderStatus(db, orderId, newStatus) {
 
     return { order: updated };
   } catch (err) {
-    return { error: err.message || 'Erreur lors de la mise à jour du statut.', status: err.statusCode || 500 };
+    if (err.statusCode && err.statusCode < 500) {
+      return { error: err.message, status: err.statusCode };
+    }
+    console.error('[ORDER STATUS ERROR]', err.message);
+    return { error: 'Erreur lors de la mise à jour du statut.', status: 500 };
   }
 }
 
@@ -299,13 +355,19 @@ function deleteOrder(db, orderId) {
       return { ok: true };
     })();
   } catch (err) {
-    return { error: err.message || 'Erreur lors de la suppression de la commande.', status: err.statusCode || 500 };
+    if (err.statusCode && err.statusCode < 500) {
+      return { error: err.message, status: err.statusCode };
+    }
+    console.error('[ORDER DELETE ERROR]', err.message);
+    return { error: 'Erreur lors de la suppression de la commande.', status: 500 };
   }
 }
 
 module.exports = {
   ORDER_STATUSES,
+  ALLOWED_ORDER_TRANSITIONS,
   formatOrderWithItems,
+  formatOrdersWithItems,
   createOrder,
   updateOrderStatus,
   deleteOrder,

@@ -1,13 +1,19 @@
 const readline = require('node:readline');
 const { getDb, closeDb } = require('../database/database');
 const { runMigrations } = require('./migrate');
-const { hashPassword } = require('../src/utils/crypto');
+const { hashPasswordAsync } = require('../src/utils/crypto');
+const { invalidateAllUserSessions } = require('../src/middleware/auth');
 const { isValidEmail, validatePassword, cleanText } = require('../src/utils/validate');
 
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    if (arg === '--password' || arg.startsWith('--password=')) {
+      throw new Error(
+        'Sécurité : ne passez jamais le mot de passe dans les arguments CLI (--password). Utilisez l’invite interactive ou la variable d’environnement ADMIN_PASSWORD.'
+      );
+    }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const val = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
@@ -28,7 +34,7 @@ async function main() {
 
   let username = cleanText(args.username || process.env.ADMIN_USERNAME || '', 60);
   let email = cleanText(args.email || process.env.ADMIN_EMAIL || '', 160).toLowerCase();
-  let password = args.password || process.env.ADMIN_PASSWORD || '';
+  let password = process.env.ADMIN_PASSWORD || '';
 
   const interactive = !username || !email || !password;
   let rl = null;
@@ -55,12 +61,15 @@ async function main() {
   }
 
   const existing = db.prepare('SELECT id FROM admins WHERE email = ? OR username = ?').get(email, username);
-  const hash = hashPassword(password);
+  const hash = await hashPasswordAsync(password);
 
   if (existing) {
-    db.prepare('UPDATE admins SET username = ?, email = ?, password_hash = ? WHERE id = ?')
-      .run(username, email, hash, existing.id);
-    console.log(`Administrateur mis à jour : ${username} (${email})`);
+    db.transaction(() => {
+      db.prepare('UPDATE admins SET username = ?, email = ?, password_hash = ? WHERE id = ?')
+        .run(username, email, hash, existing.id);
+      invalidateAllUserSessions(db, existing.id, 'admin');
+    })();
+    console.log(`Administrateur mis à jour et anciennes sessions révoquées : ${username} (${email})`);
   } else {
     db.prepare('INSERT INTO admins (username, email, password_hash) VALUES (?, ?, ?)')
       .run(username, email, hash);
@@ -71,6 +80,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error(err);
+  console.error(err.message || err);
   process.exit(1);
 });

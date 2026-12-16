@@ -8,29 +8,10 @@ window.LHProducts = (() => {
 
   const getProduct = (id) => products.find((p) => p.id === id);
 
-  const FALLBACK_BY_ID = {
-    p1:  'https://images.unsplash.com/photo-1759722667762-6ca081ea1844?w=700&q=80',
-    p2:  'https://images.unsplash.com/photo-1576909023157-8cfea9e53818?w=700&q=80',
-    p3:  'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?w=700&q=80',
-    p4:  'https://images.unsplash.com/photo-1508882626481-75955d087f59?w=700&q=80',
-    p5:  'https://images.unsplash.com/photo-1779209219001-c71bb71f6410?w=700&q=80',
-    p6:  'https://images.unsplash.com/photo-1584622650111-993a426fbf0a?w=700&q=80',
-    p7:  'https://images.unsplash.com/photo-1566665797739-1674de7a421a?w=700&q=80',
-    p8:  'https://images.unsplash.com/photo-1540518614846-7eded433c457?w=700&q=80',
-    p9:  'https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?w=700&q=80',
-    p10: 'https://images.unsplash.com/photo-1519710164239-da123dc03ef4?w=700&q=80',
-  };
-  const FALLBACK_BY_CAT = {
-    Bain: 'https://images.unsplash.com/photo-1779209219001-c71bb71f6410?w=700&q=80',
-    Lit:  'https://images.unsplash.com/photo-1578683010236-d716f9a3f461?w=700&q=80',
-    Déco: 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?w=700&q=80',
-    Kids: 'https://images.unsplash.com/photo-1508882626481-75955d087f59?w=700&q=80',
-  };
-
   function mainImgSrc(p) {
     if (Array.isArray(p.images) && p.images.length) return p.images[0];
     if (p.img) return p.img;
-    return FALLBACK_BY_ID[p.id] || FALLBACK_BY_CAT[p.category || p.cat] || 'https://images.unsplash.com/photo-1616594039964-ae9021a400a0?w=700&q=80';
+    return '';
   }
 
   const toInt = (v, fallback = 0) => {
@@ -260,10 +241,18 @@ window.LHProducts = (() => {
         };
       }
 
-      document.getElementById('sh').onclick = () => {
+      const shareBtn = document.getElementById('sh');
+      shareBtn.onclick = async () => {
         const link = location.href.split('#')[0] + '#produit-' + encodeURIComponent(p.id);
-        navigator.clipboard?.writeText(link).catch?.(() => {});
-        document.getElementById('sh').textContent = 'Lien copié ✓';
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+            throw new Error('Clipboard API unavailable');
+          }
+          await navigator.clipboard.writeText(link);
+          shareBtn.textContent = 'Lien copié ✓';
+        } catch {
+          showToast('Impossible de copier automatiquement le lien.', 'err');
+        }
       };
     };
 

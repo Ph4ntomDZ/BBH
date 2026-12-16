@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { UPLOADS_DIR } = require('../config');
-const { cleanText, isValidCategory, safeNum } = require('../utils/validate');
+const { cleanText, isValidCategory, safeNum, parseBoolStrict } = require('../utils/validate');
 
 function parseJsonArray(raw, fallback = []) {
   if (Array.isArray(raw)) return raw;
@@ -124,15 +125,16 @@ function createProduct(db, body) {
   const category = cleanText(body.category, 30);
   const price = safeNum(body.price);
   const stock = body.stock === undefined || body.stock === null ? 0 : safeNum(body.stock);
-  const isNew = body.is_new || body.isNew ? 1 : 0;
-  const isActive = body.is_active === false || body.is_active === 0 ? 0 : 1;
+  const rawNew = body.is_new !== undefined ? body.is_new : body.isNew;
+  const isNew = parseBoolStrict(rawNew, false) ? 1 : 0;
+  const isActive = parseBoolStrict(body.is_active, true) ? 1 : 0;
 
   if (!name || name.length < 2) return { error: 'Le nom du produit est requis (min 2 caractères).' };
   if (!isValidCategory(category)) return { error: 'Catégorie invalide (Bain, Lit, Déco, Kids).' };
   if (!Number.isInteger(price) || price < 0 || price > 100_000_000) return { error: 'Le prix doit être un entier positif en DA.' };
   if (!Number.isInteger(stock) || stock < 0 || stock > 100_000) return { error: 'Le stock doit être un entier positif ou nul.' };
 
-  const id = 'p' + Date.now() + Math.floor(Math.random() * 100);
+  const id = 'p_' + crypto.randomBytes(6).toString('hex');
   const colors = JSON.stringify(sanitizeColors(body.colors));
   const images = JSON.stringify(sanitizeImages(body.images));
 
@@ -153,11 +155,12 @@ function updateProduct(db, id, body) {
   const category = body.category !== undefined ? cleanText(body.category, 30) : existing.category;
   const price = body.price !== undefined ? safeNum(body.price) : existing.price;
   const stock = body.stock !== undefined ? safeNum(body.stock) : existing.stock;
-  const isNew = body.is_new !== undefined || body.isNew !== undefined
-    ? (body.is_new || body.isNew ? 1 : 0)
+  const rawNew = body.is_new !== undefined ? body.is_new : body.isNew;
+  const isNew = rawNew !== undefined
+    ? (parseBoolStrict(rawNew, Boolean(existing.is_new)) ? 1 : 0)
     : existing.is_new;
   const isActive = body.is_active !== undefined
-    ? (body.is_active ? 1 : 0)
+    ? (parseBoolStrict(body.is_active, Boolean(existing.is_active)) ? 1 : 0)
     : existing.is_active;
 
   if (!name || name.length < 2) return { error: 'Le nom du produit est requis (min 2 caractères).', status: 400 };

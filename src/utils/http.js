@@ -102,7 +102,12 @@ function readRawBody(req, maxBytes = 1024 * 1024) {
 }
 
 function stripProtoKeys(value, depth = 0) {
-  if (depth > 20 || !value || typeof value !== 'object') return value;
+  if (depth > 20) {
+    const err = new Error('Structure JSON trop imbriquée.');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((item) => stripProtoKeys(item, depth + 1));
   const clean = {};
   for (const key of Object.keys(value)) {
@@ -125,7 +130,9 @@ async function readJsonBody(req, maxBytes = 256 * 1024) {
     return stripProtoKeys(parsed);
   } catch (e) {
     if (!e.statusCode) e.statusCode = 400;
-    e.message = 'Corps JSON invalide.';
+    e.message = e.statusCode === 400 && e.message === 'Structure JSON trop imbriquée.'
+      ? e.message
+      : 'Corps JSON invalide.';
     throw e;
   }
 }

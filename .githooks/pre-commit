@@ -1,32 +1,29 @@
 #!/bin/sh
-# Pre-commit safety guard: block sensitive files, DB snapshots, backups, uploads, and secret patterns.
+# Pre-commit safety guard (POSIX sh with NUL-delimited staged paths).
+# Note: `--no-verify` can bypass client-side Git hooks; CI / server-side scanning remains recommended.
 
-staged_files=$(git diff --cached --name-only --diff-filter=ACMR)
-[ -z "$staged_files" ] && exit 0
-
-printf '%s\n' "$staged_files" | while IFS= read -r file; do
-  case "$file" in
-    .env|.env.example|.env.production.example)
-      if [ "$file" = ".env" ]; then
-        echo "[pre-commit BLOCKED] Refusing to commit $file" >&2
-        exit 1
-      fi
+git diff -z --cached --name-only --diff-filter=ACMR | while IFS= read -r -d '' file; do
+  lower=$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    .env|*/.env)
+      echo "[pre-commit BLOCKED] Refusing to commit $file" >&2
+      exit 1
       ;;
-    .env.*|*/.env|*/.env.*)
-      case "$file" in
-        */.env.example|*/.env.production.example) ;;
+    .env.*|*/.env.*)
+      case "$lower" in
+        .env.example|.env.production.example|*/.env.example|*/.env.production.example) ;;
         *)
           echo "[pre-commit BLOCKED] Refusing to commit env file: $file" >&2
           exit 1
           ;;
       esac
       ;;
-    *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3|*.bak|*.age|*.enc|*.pem|*.key|*.log|*.tmp|backups/*)
+    *.db|*.db-wal|*.db-shm|*.sqlite|*.sqlite3|*.bak|*.age|*.enc|*.pem|*.key|*.p12|*.pfx|*.kdbx|*.ovpn|*.log|*.tmp|backups/*)
       echo "[pre-commit BLOCKED] Refusing to commit database/backup/key/temp file: $file" >&2
       exit 1
       ;;
     uploads/products/*|uploads/cms/*)
-      case "$file" in
+      case "$lower" in
         uploads/products/.gitkeep|uploads/cms/.gitkeep) ;;
         *)
           echo "[pre-commit BLOCKED] Refusing to commit uploaded media file: $file" >&2
@@ -35,11 +32,18 @@ printf '%s\n' "$staged_files" | while IFS= read -r file; do
       esac
       ;;
   esac
-done || exit 1
 
-if git diff --cached -U0 | grep -E '^\+.*(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AGE-SECRET-KEY-1[0-9A-Z]{20,}|(ghp|gho|github_pat)_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,})' >/dev/null 2>&1; then
-  echo "[pre-commit BLOCKED] High-confidence secret pattern detected in staged diff." >&2
-  exit 1
-fi
+  if git show ":$file" 2>/dev/null | grep -Eq '(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|AGE-SECRET-KEY-1[0-9A-Z]{20,}|(ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{16,}|xox[baprs]-[0-9A-Za-z-]{10,}|(postgres|postgresql|mysql|mongodb(\+srv)?|redis)://[^:/[:space:]]+:[^@/[:space:]]+@)'; then
+    echo "[pre-commit BLOCKED] High-confidence secret or database credential detected in staged content of: $file" >&2
+    exit 1
+  fi
 
-exit 0
+  case "$lower" in
+    *.env*|*config*|*.sh|*.yml|*.yaml|*.json)
+      if git show ":$file" 2>/dev/null | grep -Eq '(^|[[:space:]])(APP_SECRET|DB_PASSWORD|ADMIN_PASSWORD|API_KEY|AUTH_TOKEN)[[:space:]]*[:=][[:space:]]*["'\'']?(?!REPLACE_|change-this|YOUR_|EXAMPLE|<)[A-Za-z0-9+/_-]{16,}'; then
+        echo "[pre-commit BLOCKED] Potential credential assignment detected in staged content of: $file" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done

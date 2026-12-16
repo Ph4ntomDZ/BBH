@@ -1,6 +1,6 @@
 const { sendJson, sendError, readJsonBody, getClientIp } = require('../utils/http');
-const { hashPassword, verifyPassword } = require('../utils/crypto');
-const { isValidEmail, isValidDzPhone, normalizePhone, validatePassword, cleanText } = require('../utils/validate');
+const { hashPasswordAsync, verifyPasswordAsync } = require('../utils/crypto');
+const { isValidEmail, isValidDzPhone, normalizePhone, validatePassword, cleanText, parseBoolStrict } = require('../utils/validate');
 const { findWilaya } = require('../utils/wilayas');
 const {
   CUSTOMER_COOKIE,
@@ -69,7 +69,7 @@ async function handleAccountRoutes(db, req, res, pathname) {
     const confirmPw = typeof body.confirm_password === 'string' ? body.confirm_password : '';
 
     const row = db.prepare('SELECT password_hash FROM customers WHERE id = ?').get(cid);
-    if (!row || !verifyPassword(currentPw, row.password_hash)) {
+    if (!row || !(await verifyPasswordAsync(currentPw, row.password_hash))) {
       logSecurityEvent('CUSTOMER_PW_CHANGE_FAIL', { customerId: cid, ip: getClientIp(req) });
       return sendError(res, 400, 'Le mot de passe actuel est incorrect.');
     }
@@ -79,7 +79,7 @@ async function handleAccountRoutes(db, req, res, pathname) {
       return sendError(res, 400, 'La confirmation du nouveau mot de passe ne correspond pas.');
     }
 
-    const newHash = hashPassword(newPw);
+    const newHash = await hashPasswordAsync(newPw);
     const rotated = db.transaction(() => {
       db.prepare("UPDATE customers SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(newHash, cid);
       // Invalidate all existing sessions (prevent stolen session persistence) and issue a fresh rotated session
@@ -119,7 +119,7 @@ async function handleAccountRoutes(db, req, res, pathname) {
     if (!address || address.length < 5) return sendError(res, 400, 'Adresse complète requise (min 5 caractères).');
 
     const count = db.prepare('SELECT COUNT(*) AS cnt FROM customer_addresses WHERE customer_id = ?').get(cid).cnt;
-    const isDefault = body.is_default || count === 0 ? 1 : 0;
+    const isDefault = parseBoolStrict(body.is_default, false) || count === 0 ? 1 : 0;
 
     const saved = db.transaction(() => {
       if (isDefault) {
@@ -154,7 +154,9 @@ async function handleAccountRoutes(db, req, res, pathname) {
     const city = body.city !== undefined ? cleanText(body.city, 100) : existing.city;
     const address = body.address !== undefined ? cleanText(body.address, 300) : existing.address;
     const instructions = body.instructions !== undefined ? cleanText(body.instructions, 300) : existing.instructions;
-    const isDefault = body.is_default !== undefined ? (body.is_default ? 1 : 0) : existing.is_default;
+    const isDefault = body.is_default !== undefined
+      ? (parseBoolStrict(body.is_default, Boolean(existing.is_default)) ? 1 : 0)
+      : existing.is_default;
 
     if (!fullName || fullName.length < 2) return sendError(res, 400, 'Nom complet requis.');
     if (!isValidDzPhone(phone)) return sendError(res, 400, 'Numéro de téléphone algérien invalide.');

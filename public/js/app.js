@@ -162,6 +162,7 @@ window.LHApp = (() => {
       const footerAddr  = document.getElementById('footerAddr');
       const footerHours = document.getElementById('footerHours');
       const footerPhone = document.getElementById('footerPhone');
+      const trustPhone  = document.getElementById('trustPhone');
       if (s.instagram_url) {
         const safeIg = safeInstagramUrl(s.instagram_url);
         if (safeIg) {
@@ -179,6 +180,7 @@ window.LHApp = (() => {
       if (footerAddr  && s.store_address) footerAddr.textContent  = s.store_address;
       if (footerHours && s.store_hours)   footerHours.textContent = s.store_hours;
       if (footerPhone && s.contact_phone) footerPhone.textContent = 'Tél : ' + s.contact_phone;
+      if (trustPhone  && s.contact_phone) trustPhone.textContent  = s.contact_phone;
     } catch { /* Defaults remain rendered in HTML */ }
   }
 
@@ -354,11 +356,14 @@ window.LHApp = (() => {
     ]);
     await window.LHCart.loadCart();
 
-    if (location.hash.startsWith('#produit-')) {
+    const params = new URLSearchParams(location.search);
+    const queryPid = extractValidProductId(params.get('produit') || '');
+    if (queryPid) {
+      window.LHProducts.openProductModal(queryPid);
+    } else if (location.hash.startsWith('#produit-')) {
       const hashPid = extractValidProductId(location.hash.slice(9));
       if (hashPid) window.LHProducts.openProductModal(hashPid);
     }
-    const params = new URLSearchParams(location.search);
     if (params.get('checkout') === '1') {
       document.getElementById('cart').classList.add('open');
       history.replaceState(null, '', location.pathname + location.hash);

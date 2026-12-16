@@ -1,10 +1,10 @@
-const { SESSION_TTL_HOURS, ADMIN_SESSION_TTL_HOURS } = require('../config');
+const { IS_PROD, SESSION_TTL_HOURS, ADMIN_SESSION_TTL_HOURS } = require('../config');
 const { parseCookies, serializeCookie, appendSetCookie, sendError } = require('../utils/http');
 const { generateToken, hashToken } = require('../utils/crypto');
 
-const CUSTOMER_COOKIE = 'lh_session';
-const ADMIN_COOKIE = 'lh_admin_session';
-const VISITOR_CART_COOKIE = 'lh_cart_token';
+const CUSTOMER_COOKIE = IS_PROD ? '__Host-lh_session' : 'lh_session';
+const ADMIN_COOKIE = IS_PROD ? '__Host-lh_admin_session' : 'lh_admin_session';
+const VISITOR_CART_COOKIE = IS_PROD ? '__Host-lh_cart_token' : 'lh_cart_token';
 const TOKEN_HEX_RE = /^[a-f0-9]{32,128}$/;
 
 function getSessionTtlHours(userType) {

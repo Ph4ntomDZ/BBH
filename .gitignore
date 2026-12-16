@@ -19,6 +19,10 @@ uploads/cms/*
 *.enc
 *.key
 *.pem
+*.p12
+*.pfx
+*.kdbx
+*.ovpn
 backups/
 *.tmp
 *.log

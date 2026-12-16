@@ -4,7 +4,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
 const { PORT, HOST, IS_PROD, PUBLIC_DIR, UPLOADS_DIR, CMS_UPLOADS_DIR } = require('./config');
-const { getDb } = require('../database/database');
+const { getDb, closeDb } = require('../database/database');
 const { runMigrations } = require('../scripts/migrate');
 const { sendError, isValidHostHeader, getClientIp } = require('./utils/http');
 const { logSecurityEvent } = require('./utils/securityLog');
@@ -21,12 +21,17 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
 };
 
 const PAGE_ROUTES = {
@@ -41,6 +46,17 @@ const PAGE_ROUTES = {
   '/admin': 'admin.html',
   '/admin.html': 'admin.html',
 };
+
+const PRIVATE_NOINDEX_PATHS = new Set([
+  '/login',
+  '/login.html',
+  '/register',
+  '/register.html',
+  '/account',
+  '/account.html',
+  '/admin',
+  '/admin.html',
+]);
 
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'DELETE']);
 const FORBIDDEN_PATH_RE = /(?:^|\/)\.|(?:\.(?:db|db-wal|db-shm|sqlite|sqlite3|sql|bak|log|env|ini|yml|yaml|toml|md|sh|ps1|bat|cmd))$/i;
@@ -74,6 +90,14 @@ function buildHtmlCsp(nonce) {
   ].join('; ');
 }
 
+function isMalformedRequestTarget(rawUrl) {
+  const raw = String(rawUrl || '');
+  if (!raw || raw[0] !== '/') return true;
+  if (raw.startsWith('//') || raw.startsWith('/\\')) return true;
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return true;
+  return false;
+}
+
 function hasUnsafePathChars(rawUrl, pathname) {
   const raw = String(rawUrl || '');
   if (
@@ -92,7 +116,7 @@ function hasUnsafePathChars(rawUrl, pathname) {
   return false;
 }
 
-function serveFileSafe(res, baseDir, relPath, cacheControl = 'no-cache') {
+async function serveFileSafe(req, res, baseDir, relPath, cacheControl = 'no-cache') {
   const cleanRel = relPath.replace(/^\/+/, '');
   if (!cleanRel || FORBIDDEN_PATH_RE.test(cleanRel)) {
     return false;
@@ -105,23 +129,41 @@ function serveFileSafe(res, baseDir, relPath, cacheControl = 'no-cache') {
     return true;
   }
 
-  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+  let st;
+  try {
+    st = await fs.promises.stat(target);
+  } catch {
+    return false;
+  }
+  if (!st.isFile()) {
     return false;
   }
 
   const ext = path.extname(target).toLowerCase();
   const mime = MIME_TYPES[ext] || 'application/octet-stream';
-  const data = fs.readFileSync(target);
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': mime,
-    'Content-Length': data.length,
+    'Content-Length': st.size,
     'Cache-Control': cacheControl,
-  });
+  };
+  if (ext === '.svg') {
+    headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+  }
+
+  if (req.method === 'HEAD') {
+    res.writeHead(200, headers);
+    res.end();
+    return true;
+  }
+
+  const data = await fs.promises.readFile(target);
+  headers['Content-Length'] = data.length;
+  res.writeHead(200, headers);
   res.end(data);
   return true;
 }
 
-function serveUploadedImage(res, pathname, prefix, baseDir) {
+async function serveUploadedImage(req, res, pathname, prefix, baseDir) {
   if (!pathname.startsWith(prefix)) return false;
   const fileRel = pathname.slice(prefix.length);
   if (/^[a-f0-9]{16,64}\.(jpg|png|webp)$/.test(fileRel)) {
@@ -130,21 +172,26 @@ function serveUploadedImage(res, pathname, prefix, baseDir) {
       "default-src 'none'; img-src 'self'; style-src 'none'; script-src 'none'; sandbox"
     );
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    if (serveFileSafe(res, baseDir, fileRel, 'public, max-age=604800')) return true;
+    if (await serveFileSafe(req, res, baseDir, fileRel, 'public, max-age=604800, immutable')) return true;
   }
   sendError(res, 404, 'Image introuvable.');
   return true;
 }
 
-function serveHtmlWithCms(res, db, relPath) {
+async function serveHtmlWithCms(req, res, db, relPath) {
   const target = path.resolve(PUBLIC_DIR, relPath);
-  if (!fs.existsSync(target)) return false;
-  let html = fs.readFileSync(target, 'utf8');
+  let html;
+  try {
+    html = await fs.promises.readFile(target, 'utf8');
+  } catch {
+    return false;
+  }
   const nonce = crypto.randomBytes(16).toString('base64');
   try {
     const cms = getPublicContent(db);
     const json = JSON.stringify(cms).replace(/</g, '\\u003c');
-    html = html.replace('</head>', `<script nonce="${nonce}">window.__BBH_CMS__=${json};</script>\n</head>`);
+    // Use function replacement to avoid String.prototype.replace '$' pattern interpretation
+    html = html.replace('</head>', () => `<script nonce="${nonce}">window.__BBH_CMS__=${json};</script>\n</head>`);
   } catch { /* Fallback to client fetch if needed */ }
   const buf = Buffer.from(html, 'utf8');
   res.writeHead(200, {
@@ -153,7 +200,7 @@ function serveHtmlWithCms(res, db, relPath) {
     'Cache-Control': 'no-store',
     'Content-Security-Policy': buildHtmlCsp(nonce),
   });
-  res.end(buf);
+  res.end(req.method === 'HEAD' ? undefined : buf);
   return true;
 }
 
@@ -174,9 +221,15 @@ function createAppServer(db) {
         return;
       }
 
+      if (isMalformedRequestTarget(req.url)) {
+        logSecurityEvent('MALFORMED_TARGET_REJECT', { ip: getClientIp(req), target: String(req.url || '') });
+        sendError(res, 400, 'Cible de requête invalide.');
+        return;
+      }
+
       let parsedUrl;
       try {
-        parsedUrl = new URL(req.url || '/', `http://${hostHeader || 'localhost'}`);
+        parsedUrl = new URL(req.url, `http://${hostHeader || 'localhost'}`);
       } catch {
         sendError(res, 400, 'URL de requête invalide.');
         return;
@@ -193,6 +246,7 @@ function createAppServer(db) {
 
       if (pathname.startsWith('/api/')) {
         res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow');
         const handled =
           (await handleAuthRoutes(db, req, res, pathname)) ||
           (await handleProductRoutes(db, req, res, pathname, searchParams)) ||
@@ -218,14 +272,17 @@ function createAppServer(db) {
         return;
       }
 
-      if (serveUploadedImage(res, pathname, '/uploads/products/', UPLOADS_DIR)) return;
-      if (serveUploadedImage(res, pathname, '/uploads/cms/', CMS_UPLOADS_DIR)) return;
+      if (await serveUploadedImage(req, res, pathname, '/uploads/products/', UPLOADS_DIR)) return;
+      if (await serveUploadedImage(req, res, pathname, '/uploads/cms/', CMS_UPLOADS_DIR)) return;
 
       if (PAGE_ROUTES[pathname]) {
-        if (serveHtmlWithCms(res, db, PAGE_ROUTES[pathname])) return;
+        if (PRIVATE_NOINDEX_PATHS.has(pathname)) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+        if (await serveHtmlWithCms(req, res, db, PAGE_ROUTES[pathname])) return;
       }
 
-      if (serveFileSafe(res, PUBLIC_DIR, pathname, 'no-cache')) return;
+      if (await serveFileSafe(req, res, PUBLIC_DIR, pathname, 'no-cache')) return;
 
       sendError(res, 404, 'Page introuvable.');
     } catch (err) {
@@ -258,6 +315,23 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => {
     console.log(`BBH Linge de Maison démarré sur http://${HOST}:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[BBH] Signal ${signal} reçu, arrêt propre en cours...`);
+    server.close(() => {
+      closeDb();
+      process.exit(0);
+    });
+    setTimeout(() => {
+      closeDb();
+      process.exit(0);
+    }, 10_000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 module.exports = { createAppServer };

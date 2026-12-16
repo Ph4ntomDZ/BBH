@@ -326,15 +326,14 @@ window.LHCart = (() => {
 
           const row = mkEl('div', 'cart-item');
           const imgWrap = mkEl('div', 'cart-item-img');
-          const fallbackSrc = x.product_id && PRODUCT_ID_RE.test(x.product_id)
-            ? window.LHProducts?.getImgSrc?.({ id: x.product_id, category: x.category }) || ''
-            : '';
-          const thumbSrc = safeImgUrl(x.img || fallbackSrc);
+          const thumbSrc = safeImgUrl(x.img || '');
           if (thumbSrc) {
             const img = document.createElement('img');
             img.setAttribute('src', thumbSrc);
             img.setAttribute('alt', x.name || 'Article');
             imgWrap.appendChild(img);
+          } else {
+            imgWrap.classList.add('img-placeholder-bg');
           }
 
           const bodyCol = document.createElement('div');

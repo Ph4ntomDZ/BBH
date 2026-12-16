@@ -1,5 +1,5 @@
 const { sendJson, sendError, readJsonBody, parseCookies, getClientIp } = require('../utils/http');
-const { hashPassword, verifyPasswordConstantTime } = require('../utils/crypto');
+const { hashPasswordAsync, verifyPasswordConstantTimeAsync } = require('../utils/crypto');
 const { isValidEmail, isValidDzPhone, normalizePhone, validatePassword, cleanText } = require('../utils/validate');
 const { logSecurityEvent, maskEmail } = require('../utils/securityLog');
 const {
@@ -11,7 +11,12 @@ const {
   getCustomerAuth,
 } = require('../middleware/auth');
 const { verifyOrigin, verifyCsrf } = require('../middleware/csrf');
-const { loginLimiter, loginAccountLimiter, registerLimiter } = require('../middleware/rateLimit');
+const {
+  loginLimiter,
+  loginPairLimiter,
+  loginAccountLimiter,
+  registerLimiter,
+} = require('../middleware/rateLimit');
 const { mergeVisitorCartToCustomer } = require('../services/cart.service');
 
 async function handleAuthRoutes(db, req, res, pathname) {
@@ -58,7 +63,7 @@ async function handleAuthRoutes(db, req, res, pathname) {
       return sendError(res, 409, 'Un compte existe déjà avec cette adresse e-mail.');
     }
 
-    const passwordHash = hashPassword(password);
+    const passwordHash = await hashPasswordAsync(password);
     const info = db
       .prepare('INSERT INTO customers (full_name, email, phone, password_hash) VALUES (?, ?, ?, ?)')
       .run(fullName, email, phone, passwordHash);
@@ -78,20 +83,26 @@ async function handleAuthRoutes(db, req, res, pathname) {
 
   if (pathname === '/api/auth/login' && req.method === 'POST') {
     if (!verifyOrigin(req)) return sendError(res, 403, 'Origine non autorisée.');
-    if (!loginLimiter.check(req, res, 'customer_login')) return true;
+    if (!loginLimiter.isIpBlocked(req, res, 'customer_login')) return true;
 
     const body = await readJsonBody(req);
     const email = cleanText(body.email, 160).toLowerCase();
     const password = typeof body.password === 'string' ? body.password : '';
 
     if (!isValidEmail(email) || !password) {
+      loginLimiter.recordIpFailure(req, 'customer_login');
       return sendError(res, 400, 'Veuillez saisir votre e-mail et votre mot de passe.');
     }
 
-    if (!loginAccountLimiter.checkIdentifier(req, res, 'customer_login_acct', email)) return true;
+    if (!loginPairLimiter.isPairBlocked(req, res, 'customer_login_pair', email)) return true;
+    if (!loginAccountLimiter.isIdentifierBlocked(req, res, 'customer_login_acct', email)) return true;
 
     const row = db.prepare('SELECT * FROM customers WHERE email = ?').get(email);
-    if (!verifyPasswordConstantTime(password, row?.password_hash)) {
+    const ok = await verifyPasswordConstantTimeAsync(password, row?.password_hash);
+    if (!ok) {
+      loginLimiter.recordIpFailure(req, 'customer_login');
+      loginPairLimiter.recordPairFailure(req, 'customer_login_pair', email);
+      loginAccountLimiter.recordIdentifierFailure('customer_login_acct', email);
       logSecurityEvent('CUSTOMER_LOGIN_FAIL', { email: maskEmail(email), ip: getClientIp(req) });
       return sendError(res, 401, 'E-mail ou mot de passe incorrect.');
     }
@@ -100,7 +111,8 @@ async function handleAuthRoutes(db, req, res, pathname) {
       return sendError(res, 403, 'Ce compte est désactivé. Contactez le support.');
     }
 
-    loginLimiter.reset(req, 'customer_login');
+    // Never clear IP-level failure history on success (prevents attacker using 1 valid account to reset IP count)
+    loginPairLimiter.resetPair(req, 'customer_login_pair', email);
     loginAccountLimiter.resetIdentifier('customer_login_acct', email);
     const { rawToken, csrfToken } = rotateSession(db, req, CUSTOMER_COOKIE, row.id, 'customer');
     setSessionCookie(res, CUSTOMER_COOKIE, rawToken);

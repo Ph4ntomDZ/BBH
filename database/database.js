@@ -4,16 +4,28 @@ const { DB_PATH } = require('../src/config');
 
 let dbInstance = null;
 
+function tightenDbPermissions(dbFile) {
+  if (!dbFile || dbFile === ':memory:') return;
+  for (const suffix of ['', '-wal', '-shm']) {
+    const f = dbFile + suffix;
+    try {
+      if (fs.existsSync(f)) fs.chmodSync(f, 0o600);
+    } catch {
+      // Ignore on filesystems without POSIX permissions
+    }
+  }
+}
+
 function openSqlite(dbFile) {
   fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+  let db;
   try {
     const Database = require('better-sqlite3');
-    const db = new Database(dbFile);
+    db = new Database(dbFile);
     db.pragma('foreign_keys = ON');
     db.pragma('journal_mode = WAL');
     db.pragma('busy_timeout = 5000');
     db.immediateTransaction = (fn) => db.transaction(fn).immediate;
-    return db;
   } catch (err) {
     // Fallback to Node.js native node:sqlite (Node >= 22.5) if native build tools are missing
     const { DatabaseSync } = require('node:sqlite');
@@ -34,8 +46,10 @@ function openSqlite(dbFile) {
       };
     };
     raw.immediateTransaction = raw.transaction;
-    return raw;
+    db = raw;
   }
+  tightenDbPermissions(dbFile);
+  return db;
 }
 
 function getDb() {
@@ -54,6 +68,11 @@ function initSchema(db = getDb()) {
 
 function closeDb() {
   if (dbInstance) {
+    try {
+      dbInstance.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // Ignore checkpoint errors during shutdown
+    }
     dbInstance.close();
     dbInstance = null;
   }

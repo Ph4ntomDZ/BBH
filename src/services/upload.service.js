@@ -7,6 +7,8 @@ const { logSecurityEvent } = require('../utils/securityLog');
 
 const MAX_IMAGE_DIMENSION = 8192;
 const MAX_IMAGE_PIXELS = 36_000_000;
+const MAX_UPLOADS_PER_DIR = 500;
+const MAX_UPLOAD_DIR_BYTES = 500 * 1024 * 1024;
 const ALLOWED_MIME_RE = /^image\/(jpeg|jpg|png|webp)$/i;
 const ALLOWED_FILENAME_RE = /\.(jpe?g|png|webp)$/i;
 const DANGEROUS_EXT_RE = /\.(html?|svg|jsx?|mjs|cjs|php\d*|phtml|sh|bash|bat|cmd|exe|dll|ps1|py|pl|rb|asp|aspx|jsp)(?:\.|$)/i;
@@ -165,6 +167,71 @@ function inspectWebp(buf) {
   return { ext: '.webp', mime: 'image/webp', width: finalW, height: finalH };
 }
 
+function stripJpegMetadata(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 24 || buf[0] !== 0xff || buf[1] !== 0xd8) return buf;
+  const chunks = [Buffer.from([0xff, 0xd8])];
+  let offset = 2;
+
+  while (offset + 2 <= buf.length) {
+    if (buf[offset] !== 0xff) return buf;
+    const markerStart = offset;
+    while (offset < buf.length && buf[offset] === 0xff) offset++;
+    if (offset >= buf.length) break;
+    const marker = buf[offset++];
+
+    if (marker === 0xda) {
+      // SOS and remainder of bitstream through EOI
+      chunks.push(buf.subarray(markerStart));
+      break;
+    }
+    if (marker === 0xd9) {
+      chunks.push(Buffer.from([0xff, 0xd9]));
+      break;
+    }
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      chunks.push(buf.subarray(markerStart, offset));
+      continue;
+    }
+    if (offset + 2 > buf.length) return buf;
+    const segLen = buf.readUInt16BE(offset);
+    if (segLen < 2 || offset + segLen > buf.length) return buf;
+    const segEnd = offset + segLen;
+
+    // Strip APP1..APP15 (EXIF/GPS/XMP/IPTC/ICC profiles other than JFIF APP0) and COM comments
+    const isStrippableMeta = (marker >= 0xe1 && marker <= 0xef) || marker === 0xfe;
+    if (!isStrippableMeta) {
+      chunks.push(buf.subarray(markerStart, segEnd));
+    }
+    offset = segEnd;
+  }
+
+  return Buffer.concat(chunks);
+}
+
+function checkDirectoryQuota(targetDir, incomingBytes) {
+  if (!fs.existsSync(targetDir)) return;
+  let fileCount = 0;
+  let totalBytes = 0;
+  for (const name of fs.readdirSync(targetDir)) {
+    if (name === '.gitkeep' || name.startsWith('.')) continue;
+    const full = path.join(targetDir, name);
+    try {
+      const st = fs.statSync(full);
+      if (st.isFile()) {
+        fileCount += 1;
+        totalBytes += st.size;
+      }
+    } catch {
+      // Ignore concurrent deletion
+    }
+  }
+  if (fileCount >= MAX_UPLOADS_PER_DIR || totalBytes + incomingBytes > MAX_UPLOAD_DIR_BYTES) {
+    const err = new Error('Quota de stockage des images atteint. Supprimez d’anciens fichiers avant de téléverser.');
+    err.statusCode = 507;
+    throw err;
+  }
+}
+
 function detectImageType(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 20) return null;
   return inspectJpeg(buf) || inspectPng(buf) || inspectWebp(buf);
@@ -271,8 +338,20 @@ async function saveImageUpload(req, targetDir, urlPrefix) {
     throw err;
   }
 
+  let finalBuffer = fileBuffer;
+  let finalInfo = detected;
+  if (detected.mime === 'image/jpeg') {
+    const stripped = stripJpegMetadata(fileBuffer);
+    const rechecked = inspectJpeg(stripped);
+    if (rechecked) {
+      finalBuffer = stripped;
+      finalInfo = rechecked;
+    }
+  }
+
   fs.mkdirSync(targetDir, { recursive: true });
-  const filename = `${crypto.randomBytes(16).toString('hex')}${detected.ext}`;
+  checkDirectoryQuota(targetDir, finalBuffer.length);
+  const filename = `${crypto.randomBytes(16).toString('hex')}${finalInfo.ext}`;
   const destPath = path.resolve(targetDir, filename);
 
   if (!destPath.startsWith(path.resolve(targetDir) + path.sep)) {
@@ -281,13 +360,13 @@ async function saveImageUpload(req, targetDir, urlPrefix) {
     throw err;
   }
 
-  fs.writeFileSync(destPath, fileBuffer, { mode: 0o644 });
+  fs.writeFileSync(destPath, finalBuffer, { mode: 0o644 });
   return {
     url: `${urlPrefix}/${filename}`,
-    mime: detected.mime,
-    width: detected.width,
-    height: detected.height,
-    size: fileBuffer.length,
+    mime: finalInfo.mime,
+    width: finalInfo.width,
+    height: finalInfo.height,
+    size: finalBuffer.length,
   };
 }
 
@@ -323,6 +402,7 @@ function deleteUnusedCmsUpload(db, imageUrl) {
 
 module.exports = {
   detectImageType,
+  stripJpegMetadata,
   handleProductImageUpload,
   handleCmsImageUpload,
   deleteUnusedCmsUpload,

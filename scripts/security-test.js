@@ -19,10 +19,28 @@ function runNodeAsync(args, env = process.env) {
   });
 }
 
+const REPO_ROOT = path.resolve(__dirname, '..');
+if (process.env.NODE_ENV === 'production') {
+  console.error('Refus de lancer scripts/security-test.js en NODE_ENV=production.');
+  process.exit(1);
+}
+
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-sectest-'));
 process.env.DB_PATH = path.join(tmpDir, 'security-test.db');
+process.env.BBH_UPLOADS_DIR = path.join(tmpDir, 'uploads', 'products');
+process.env.BBH_CMS_UPLOADS_DIR = path.join(tmpDir, 'uploads', 'cms');
 process.env.APP_SECRET = 'sec-test-secret-key-at-least-32-characters-long-2026';
 process.env.BBH_SILENT_SECURITY_LOG = '1';
+
+const realDbDir = path.resolve(REPO_ROOT, 'database');
+const realUpDir = path.resolve(REPO_ROOT, 'uploads');
+if (
+  path.resolve(process.env.DB_PATH).startsWith(realDbDir + path.sep) ||
+  path.resolve(process.env.BBH_UPLOADS_DIR).startsWith(realUpDir + path.sep)
+) {
+  console.error('Refus d’exécuter la suite sécurité sur les dossiers database/ ou uploads/ de production.');
+  process.exit(1);
+}
 
 const { getDb } = require('../database/database');
 const { runMigrations } = require('../scripts/migrate');
@@ -460,8 +478,8 @@ async function runSecuritySuite() {
     assert.equal(jpegRes.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(jpegRes.headers.get('cross-origin-resource-policy'), 'same-origin');
     assert.ok((jpegRes.headers.get('content-security-policy') || '').includes('sandbox'));
-    // Clean up test product JPEG file
-    fs.rmSync(path.resolve(__dirname, '..', 'uploads', 'products', path.basename(upJpeg.data.url)), { force: true });
+    // Clean up test product JPEG file inside isolated tmpDir
+    fs.rmSync(path.join(process.env.BBH_UPLOADS_DIR, path.basename(upJpeg.data.url)), { force: true });
 
     const goodVp8xFd = new FormData();
     goodVp8xFd.append('image', new Blob([buildValidVp8xWebp(6, 6)], { type: 'image/webp' }), 'banner-vp8x.webp');
@@ -648,6 +666,8 @@ async function runSecuritySuite() {
       const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-rl-'));
       process.env.DB_PATH = path.join(tmp, 'rl.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'up', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'up', 'cms');
       process.env.APP_SECRET = 'rate-limit-test-secret-key-at-least-32-chars-2026';
       process.env.BBH_SILENT_SECURITY_LOG = '1';
       process.env.TRUST_PROXY = 'true';
@@ -1249,7 +1269,7 @@ async function runSecuritySuite() {
     // Malformed body.items:[null] on clean customer without cart returns 400 (never 500!)
     const freshCust = new PentestClient(baseUrl);
     await freshCust.req('POST', '/api/auth/register', {
-      full_name: 'Clean Buyer', email: 'cleanbuyer@test.local', phone: '0550998877', password: 'Password123', confirm_password: 'Password123',
+      full_name: 'Clean Buyer', email: 'cleanbuyer@test.local', phone: '0550998877', password: 'BbhCust2026!', confirm_password: 'BbhCust2026!',
     });
     const malOrderRes = await freshCust.req('POST', '/api/orders', {
       customer_name: 'Clean Buyer', customer_phone: '0550998877', wilaya_code: 16, delivery_address: 'Rue Valide 10', items: [null],
@@ -1305,6 +1325,8 @@ async function runSecuritySuite() {
       const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-nl22-'));
       process.env.DB_PATH = path.join(tmp, 'nl.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'up', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'up', 'cms');
       process.env.APP_SECRET = 'front-001-newsletter-test-secret-32-chars-2026';
       process.env.BBH_SILENT_SECURITY_LOG = '1';
       const { getDb, initSchema, closeDb } = require('./database/database');
@@ -1434,6 +1456,8 @@ async function runSecuritySuite() {
       const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-aud23-'));
       process.env.DB_PATH = path.join(tmp, 'aud23.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'up', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'up', 'cms');
       process.env.APP_SECRET = 'aud23-regression-check-secret-at-least-32-chars-2026';
       process.env.BBH_SILENT_SECURITY_LOG = '1';
       const { getDb, closeDb } = require('./database/database');
@@ -1450,7 +1474,7 @@ async function runSecuritySuite() {
           // A. Type confusion ({ toString: null }) returns clean 400 (never 500)
           for (const [ep, payload] of [
             ['/api/auth/login', { email: { toString: null }, password: { toString: null } }],
-            ['/api/auth/register', { full_name: { toString: null }, email: 'tc@test.local', phone: '0550111111', password: 'Password123', confirm_password: 'Password123' }],
+            ['/api/auth/register', { full_name: { toString: null }, email: 'tc@test.local', phone: '0550111111', password: 'BbhCust2026!', confirm_password: 'BbhCust2026!' }],
             ['/api/admin/login', { identifier: { toString: null }, password: 'x' }],
           ]) {
             const tcRes = await fetch(url + ep, {
@@ -1613,7 +1637,7 @@ async function runSecuritySuite() {
     const badNum = { valueOf: null, toString: null };
     const badNumCust = new PentestClient(baseUrl);
     await badNumCust.req('POST', '/api/auth/register', {
-      full_name: 'Num Guard', email: 'numguard@test.local', phone: '0550778899', password: 'Password123', confirm_password: 'Password123',
+      full_name: 'Num Guard', email: 'numguard@test.local', phone: '0550778899', password: 'BbhCust2026!', confirm_password: 'BbhCust2026!',
     });
     assert.equal((await badNumCust.req('POST', '/api/cart/items', { product_id: 'p1', quantity: badNum })).status, 400);
     assert.equal((await badNumCust.req('POST', '/api/cart/items', { product_id: 'p1', quantity: '' })).status, 400);
@@ -1627,7 +1651,7 @@ async function runSecuritySuite() {
     })).status, 400);
     const cleanNumCust = new PentestClient(baseUrl);
     await cleanNumCust.req('POST', '/api/auth/register', {
-      full_name: 'Num Guard Two', email: 'numguard2@test.local', phone: '0550778800', password: 'Password123', confirm_password: 'Password123',
+      full_name: 'Num Guard Two', email: 'numguard2@test.local', phone: '0550778800', password: 'BbhCust2026!', confirm_password: 'BbhCust2026!',
     });
     assert.equal((await cleanNumCust.req('POST', '/api/orders', {
       customer_name: 'Num Guard Two', customer_phone: '0550778800', wilaya_code: 16, delivery_address: 'Rue Test 10',
@@ -1674,8 +1698,10 @@ async function runSecuritySuite() {
     // Structured ADMIN_ACTION audit logs on every administrative mutation (no PII/secrets)
     const auditLogScript = `
       const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-auditlog-'));
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-audlog-'));
       process.env.DB_PATH = path.join(tmp, 'audit.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'uploads', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'uploads', 'cms');
       process.env.APP_SECRET = 'admin-audit-log-test-secret-at-least-32-chars-2026';
       delete process.env.BBH_SILENT_SECURITY_LOG;
       const captured = [];
@@ -1761,6 +1787,211 @@ async function runSecuritySuite() {
     const auditRun = await runNodeAsync(['-e', auditLogScript]);
     assert.equal(auditRun.status, 0, `ADMIN_ACTION audit log test failed: ${auditRun.stderr}`);
     check('Hardening complet : safeNum(), validation stricte APP_ORIGIN/TRUST_PROXY & logs ADMIN_ACTION sans PII', true);
+
+    // 25. Password validation (UTF-8 <= 72B, Unicode/Arabic, weak passwords), Async bcrypt, Rate-limit bypass & __Host- prod cookies
+    const { validatePassword, parseBoolStrict } = require('../src/utils/validate');
+    const { hashPasswordAsync, verifyPasswordConstantTimeAsync } = require('../src/utils/crypto');
+    assert.ok(validatePassword('a'.repeat(70) + '1234')); // > 72 UTF-8 bytes rejected
+    assert.ok(validatePassword('كلمة'.repeat(18) + '123')); // multi-byte UTF-8 > 72 bytes rejected
+    assert.equal(validatePassword('كلمةمرور123'), null); // valid Arabic + digit within 72 bytes
+    assert.ok(validatePassword('Password123')); // common weak password rejected
+    assert.ok(validatePassword('12345678'));
+    assert.ok(validatePassword('Admin123'));
+    assert.equal(parseBoolStrict('false', true), false);
+    assert.equal(parseBoolStrict('0', true), false);
+    assert.equal(parseBoolStrict('true', false), true);
+    assert.equal(parseBoolStrict({}, false), false);
+    const asyncHash = await hashPasswordAsync('BbhAsync2026!');
+    assert.equal(await verifyPasswordConstantTimeAsync('BbhAsync2026!', asyncHash), true);
+    assert.equal(await verifyPasswordConstantTimeAsync('WrongAsync2026!', asyncHash), false);
+    assert.equal(await verifyPasswordConstantTimeAsync('BbhAsync2026!', null), false);
+
+    // Rate-limit bypass defense (valid login MUST NOT reset IP failure history) + no trivial 5-try admin global lockout + IPv6 /64 + __Host- cookie
+    const rlHardeningScript = `
+      const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-rlh-'));
+      process.env.DB_PATH = path.join(tmp, 'rlh.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'up', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'up', 'cms');
+      process.env.NODE_ENV = 'production';
+      process.env.APP_SECRET = 'prod-rl-hardening-secret-key-at-least-32-chars-2026';
+      process.env.APP_ORIGIN = 'https://bbh.example';
+      process.env.TRUST_PROXY = 'true';
+      process.env.TRUSTED_PROXIES = '127.0.0.1';
+      process.env.BBH_SILENT_SECURITY_LOG = '1';
+      const { getDb, closeDb } = require('./database/database');
+      const { runMigrations } = require('./scripts/migrate');
+      const { hashPassword } = require('./src/utils/crypto');
+      const { normalizeIpForRateLimit } = require('./src/middleware/rateLimit');
+      const { createAppServer } = require('./src/server');
+      (async () => {
+        assert.equal(normalizeIpForRateLimit('2001:db8:1234:5678::1'), normalizeIpForRateLimit('2001:db8:1234:5678:abcd:ef01::9'));
+        const db = getDb(); runMigrations(db);
+        db.prepare('INSERT INTO customers (full_name, email, phone, password_hash) VALUES (?, ?, ?, ?)').run('Attacker', 'atk@test.local', '0550112233', hashPassword('AtkPass2026!'));
+        db.prepare('INSERT INTO admins (username, email, password_hash) VALUES (?, ?, ?)').run('rladm', 'rladm@bbh.local', hashPassword('AdmPass2026!'));
+        const srv = createAppServer(db);
+        await new Promise(r => srv.listen(0, '127.0.0.1', r));
+        const base = 'http://127.0.0.1:' + srv.address().port;
+        try {
+          // A. 16 bad guesses from 198.51.100.50, then 1 VALID login on atk@test.local -> valid login MUST NOT reset IP failure count!
+          for (let i = 0; i < 16; i++) {
+            await fetch(base + '/api/auth/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '198.51.100.50' },
+              body: JSON.stringify({ email: 'v' + i + '@test.local', password: 'WrongPass2026!' }),
+            });
+          }
+          const okLogin = await fetch(base + '/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '198.51.100.50' },
+            body: JSON.stringify({ email: 'atk@test.local', password: 'AtkPass2026!' }),
+          });
+          assert.equal(okLogin.status, 200);
+          const scCust = (okLogin.headers.getSetCookie ? okLogin.headers.getSetCookie() : []).join(';');
+          assert.ok(scCust.includes('__Host-lh_session=') && scCust.includes('Secure') && scCust.includes('HttpOnly') && scCust.includes('Path=/'));
+
+          // 2 more failures hit 18 total -> 19th attempt MUST trigger 429 (bypass prevented)
+          await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '198.51.100.50' }, body: JSON.stringify({ email: 'v98@test.local', password: 'WrongPass2026!' }) });
+          await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '198.51.100.50' }, body: JSON.stringify({ email: 'v99@test.local', password: 'WrongPass2026!' }) });
+          const blockedAfterResetAttempt = await fetch(base + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '198.51.100.50' }, body: JSON.stringify({ email: 'v100@test.local', password: 'WrongPass2026!' }) });
+          assert.equal(blockedAfterResetAttempt.status, 429);
+
+          // B. 5 wrong admin logins from attacker IP 203.0.113.10 lock ONLY attacker IP, NOT real admin IP 203.0.113.20
+          for (let i = 0; i < 5; i++) {
+            await fetch(base + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '203.0.113.10' }, body: JSON.stringify({ identifier: 'rladm', password: 'WrongAdm2026!' }) });
+          }
+          const atkLocked = await fetch(base + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '203.0.113.10' }, body: JSON.stringify({ identifier: 'rladm', password: 'WrongAdm2026!' }) });
+          assert.equal(atkLocked.status, 429);
+          const realAdmOk = await fetch(base + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://bbh.example', 'X-Forwarded-For': '203.0.113.20' }, body: JSON.stringify({ identifier: 'rladm', password: 'AdmPass2026!' }) });
+          assert.equal(realAdmOk.status, 200);
+          const scAdm = (realAdmOk.headers.getSetCookie ? realAdmOk.headers.getSetCookie() : []).join(';');
+          assert.ok(scAdm.includes('__Host-lh_admin_session=') && scAdm.includes('Secure') && scAdm.includes('HttpOnly'));
+        } finally {
+          srv.close(); closeDb(); fs.rmSync(tmp, { recursive: true, force: true });
+        }
+      })().catch(e => { console.error(e); process.exit(1); });
+    `;
+    const rlHardRun = await runNodeAsync(['-e', rlHardeningScript]);
+    assert.equal(rlHardRun.status, 0, `Rate-limit/cookie hardening check failed: ${rlHardRun.stderr}`);
+    check('Auth/RateLimit/Cookies : limite 72B UTF-8, Unicode, bcrypt async, anti-reset IP & __Host- prod', true);
+
+    // 26. Double-slash targets, NODE_ENV/placeholder config, JSON nesting depth, CMS $& safety, EXIF strip & noindex
+    for (const badTarget of ['//evil.example/api/admin/me', '//evil.example/', '/\\evil.example']) {
+      const targetRes = await rawHttpRequest(port, { method: 'GET', path: badTarget, headers: { Host: `127.0.0.1:${port}` } });
+      assert.equal(targetRes.status, 400, `Expected 400 for malformed request target ${badTarget}, got ${targetRes.status}`);
+    }
+    for (const badEnv of [
+      { ...validProdEnv, NODE_ENV: 'Production' },
+      { ...validProdEnv, NODE_ENV: 'staging' },
+      { ...validProdEnv, APP_SECRET: 'REPLACE_WITH_96_HEX_CHAR_RANDOM_SECRET_GENERATED_VIA_NODE_CRYPTO' },
+      { ...validProdEnv, APP_SECRET: 'a'.repeat(40) },
+      { ...validProdEnv, PORT: '99999' },
+    ]) {
+      const envRes = spawnSync(process.execPath, ['-e', "require('./src/config')"], { cwd: REPO_ROOT, env: badEnv, encoding: 'utf8' });
+      assert.notEqual(envRes.status, 0);
+    }
+
+    // Deeply nested JSON > 20 levels rejected with 400
+    let deepObj = { x: 1 };
+    for (let i = 0; i < 24; i++) deepObj = { nested: deepObj };
+    const deepRes = await anon.req('POST', '/api/newsletter', deepObj);
+    assert.equal(deepRes.status, 400);
+
+    // CMS title with "$&" and "$$" does not duplicate </head> during SSR injection
+    const dollarPromo = await admin.req('POST', '/api/admin/content/promos', {
+      title: "Promo 50$$ $& $' test",
+      image_url: promoImg,
+      link_url: '#shop',
+    });
+    assert.equal(dollarPromo.status, 201);
+    const dollarHtml = (await anon.req('GET', '/')).rawText;
+    assert.equal((dollarHtml.match(/<\/head>/g) || []).length, 1);
+    await admin.req('DELETE', `/api/admin/content/promos/${dollarPromo.data.promo.id}`);
+
+    // Private HTML pages & API carry X-Robots-Tag: noindex, nofollow
+    for (const privRoute of ['/account', '/admin', '/login', '/register', '/api/products']) {
+      const prRes = await anon.req('GET', privRoute);
+      assert.equal(prRes.headers.get('x-robots-tag'), 'noindex, nofollow');
+    }
+
+    // JPEG EXIF/APP1 + COM stripping verification
+    const { stripJpegMetadata, detectImageType } = require('../src/services/upload.service');
+    const exifSeg = Buffer.from([0xff, 0xe1, 0x00, 0x0c, ...Buffer.from('Exif\0\0GPS1')]);
+    const comSeg = Buffer.from([0xff, 0xfe, 0x00, 0x08, ...Buffer.from('SECRET')]);
+    const rawJpg = buildValidJpeg(12, 10);
+    const dirtyJpg = Buffer.concat([rawJpg.subarray(0, 2), exifSeg, comSeg, rawJpg.subarray(2)]);
+    const strippedJpg = stripJpegMetadata(dirtyJpg);
+    assert.ok(!strippedJpg.includes('Exif') && !strippedJpg.includes('SECRET'));
+    const parsedStripped = detectImageType(strippedJpg);
+    assert.ok(parsedStripped && parsedStripped.width === 12 && parsedStripped.height === 10);
+
+    // WhatsApp settings validation + no demo reseed after deleting all products
+    assert.equal((await admin.req('PUT', '/api/admin/settings', { whatsapp_number: 'invalid-wa!' })).status, 400);
+    assert.equal((await admin.req('PUT', '/api/admin/settings', { contact_phone: '<script>' })).status, 400);
+    const noReseedScript = `
+      const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bbh-mig-'));
+      process.env.DB_PATH = path.join(tmp, 'mig.db');
+      process.env.BBH_UPLOADS_DIR = path.join(tmp, 'up', 'products');
+      process.env.BBH_CMS_UPLOADS_DIR = path.join(tmp, 'up', 'cms');
+      process.env.APP_SECRET = 'migration-reseed-guard-secret-32-chars-2026';
+      const { getDb, closeDb } = require('./database/database');
+      const { runMigrations } = require('./scripts/migrate');
+      const db = getDb(); runMigrations(db);
+      assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
+      assert.equal(db.prepare('SELECT COUNT(*) c FROM products').get().c, 10);
+      db.prepare('DELETE FROM products').run();
+      runMigrations(db);
+      assert.equal(db.prepare('SELECT COUNT(*) c FROM products').get().c, 0);
+      closeDb(); fs.rmSync(tmp, { recursive: true, force: true });
+    `;
+    assert.equal((await runNodeAsync(['-e', noReseedScript])).status, 0);
+    check('Serveur HTTP/Config/Migrations/Upload : blocage //, JSON profond, $& SSR, EXIF strip & anti-reseed', true);
+
+    // 27. Order transition matrix, pure read-only GET /api/cart, and Frontend account/products/admin fixes
+    await custB.req('POST', '/api/cart/items', { product_id: 'p5', quantity: 1 });
+    const ordTransRes = await custB.req('POST', '/api/orders', {
+      customer_name: 'Client Beta', customer_phone: '0660222222', wilaya_code: 16, delivery_address: 'Rue Transition 5',
+    });
+    assert.equal(ordTransRes.status, 201);
+    const tOrdId = ordTransRes.data.order.id;
+    assert.equal((await admin.req('PUT', `/api/admin/orders/${tOrdId}/status`, { status: 'Livrée' })).status, 409); // Nouvelle -> Livrée prohibited
+    assert.equal((await admin.req('PUT', `/api/admin/orders/${tOrdId}/status`, { status: 'Confirmée' })).status, 200);
+    assert.equal((await admin.req('PUT', `/api/admin/orders/${tOrdId}/status`, { status: 'Livrée' })).status, 200);
+    assert.equal((await admin.req('PUT', `/api/admin/orders/${tOrdId}/status`, { status: 'Annulée' })).status, 409); // Livrée terminal!
+    assert.equal((await admin.req('PUT', `/api/admin/orders/${tOrdId}/status`, { status: 'Nouvelle' })).status, 409);
+
+    // Frontend account.js non-401 error recovers cleanly without redirect loop; products.js has no fake stock fallback & real clipboard check
+    let replacedUrl = '';
+    const acctErrDom = {};
+    const mkAcErr = (id) => (acctErrDom[id] = acctErrDom[id] || { innerHTML: '', textContent: '', value: '', checked: false, disabled: false, classList: { add(){}, remove(){}, toggle(){} }, addEventListener(){}, querySelectorAll: () => [], style: {}, reset(){} });
+    let acctErrInit;
+    const acctErrCtx = {
+      URL, URLSearchParams, AbortController, setTimeout, clearTimeout,
+      location: { origin: 'http://127.0.0.1:3000', hostname: '127.0.0.1', href: 'http://127.0.0.1:3000/account', replace(u) { replacedUrl = u; } },
+      document: { addEventListener: (_e, fn) => { acctErrInit = fn; }, getElementById: mkAcErr, querySelectorAll: () => [], querySelector: () => null },
+      fetch: async (url) => {
+        if (url === '/api/auth/me') return { ok: true, json: async () => ({ authenticated: true, customer: { id: 1, full_name: 'A', email: 'a@b.dz', phone: '0550111111' }, csrfToken: 'c' }) };
+        return { ok: false, status: 500, json: async () => ({ error: 'Erreur temporaire' }) };
+      },
+      window: null,
+    };
+    acctErrCtx.window = acctErrCtx;
+    vm.runInNewContext(apiJsCode, acctErrCtx);
+    vm.runInNewContext(acctJsCode, acctErrCtx);
+    await acctErrInit();
+    assert.equal(replacedUrl, '');
+    assert.ok(acctErrDom.ordersList.innerHTML.includes('retryAccountInit'));
+    assert.equal(prodCtx.LHProducts.getImgSrc({ id: 'p1', category: 'Déco', images: [] }), '');
+    assert.ok(!adminJsCode.includes('FALLBACK_BY_ID'));
+    check('Commandes & Frontend : transitions Livrée terminales, anti-boucle /account & zéro faux visuels', true);
+
+    // 28. Scripts security: create-admin rejects --password + revokes sessions; tests refuse prod; git-sync blocks secrets
+    const caCliRes = spawnSync(process.execPath, ['scripts/create-admin.js', '--username', 'x', '--email', 'x@b.dz', '--password', 'Pass1234!'], { cwd: REPO_ROOT, encoding: 'utf8' });
+    assert.notEqual(caCliRes.status, 0);
+    const prodTestRefuse = spawnSync(process.execPath, ['scripts/test.js'], { cwd: REPO_ROOT, env: { ...process.env, NODE_ENV: 'production' }, encoding: 'utf8' });
+    assert.notEqual(prodTestRefuse.status, 0);
+    check('Scripts & Hooks : create-admin sans --password, tests refusés en prod & garde-fous Git', true);
 
     console.log(`\nSuite de sécurité terminée : ${passed}/${passed} contrôles réussis.`);
   } finally {

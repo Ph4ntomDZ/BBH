@@ -2,7 +2,7 @@ const { sendJson, sendError, readJsonBody } = require('../utils/http');
 const { requireCustomer } = require('../middleware/auth');
 const { verifyCsrf } = require('../middleware/csrf');
 const { orderLimiter } = require('../middleware/rateLimit');
-const { createOrder, formatOrderWithItems } = require('../services/order.service');
+const { createOrder, formatOrderWithItems, formatOrdersWithItems } = require('../services/order.service');
 
 async function handleOrderRoutes(db, req, res, pathname) {
   if (pathname !== '/api/orders' && !pathname.startsWith('/api/orders/')) return false;
@@ -26,7 +26,7 @@ async function handleOrderRoutes(db, req, res, pathname) {
     const rows = db
       .prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC, id DESC')
       .all(auth.customer.id);
-    const orders = rows.map((o) => formatOrderWithItems(db, o));
+    const orders = formatOrdersWithItems(db, rows);
     return sendJson(res, 200, { orders });
   }
 

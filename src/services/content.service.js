@@ -1,5 +1,5 @@
 const { APP_ORIGIN } = require('../config');
-const { cleanText, safeNum } = require('../utils/validate');
+const { cleanText, safeNum, parseBoolStrict } = require('../utils/validate');
 const { deleteUnusedCmsUpload } = require('./upload.service');
 
 const ALLOWED_CMS_IMG_HOSTS = new Set(['images.unsplash.com']);
@@ -162,7 +162,7 @@ function createPromoBanner(db, payload) {
   const title = cleanText(payload.title, 120);
   const subtitle = cleanText(payload.subtitle, 220);
   const linkUrl = sanitizeLinkUrl(payload.link_url);
-  const isActive = payload.is_active === false ? 0 : 1;
+  const isActive = parseBoolStrict(payload.is_active, true) ? 1 : 0;
   const rawOrder = safeNum(payload.sort_order);
   const sortOrder = Number.isInteger(rawOrder) ? rawOrder : 0;
 
@@ -192,7 +192,9 @@ function updatePromoBanner(db, promoId, payload) {
   const title = payload.title !== undefined ? cleanText(payload.title, 120) : existing.title;
   const subtitle = payload.subtitle !== undefined ? cleanText(payload.subtitle, 220) : existing.subtitle;
   const linkUrl = payload.link_url !== undefined ? sanitizeLinkUrl(payload.link_url) : existing.link_url;
-  const isActive = payload.is_active !== undefined ? (payload.is_active ? 1 : 0) : existing.is_active;
+  const isActive = payload.is_active !== undefined
+    ? (parseBoolStrict(payload.is_active, Boolean(existing.is_active)) ? 1 : 0)
+    : existing.is_active;
   const rawOrder = payload.sort_order !== undefined ? safeNum(payload.sort_order) : existing.sort_order;
   const sortOrder =
     payload.sort_order !== undefined && Number.isInteger(rawOrder)

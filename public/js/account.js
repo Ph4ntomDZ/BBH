@@ -330,16 +330,40 @@
     });
   }
 
+  function showInitError(message) {
+    const listEl = document.getElementById('ordersList');
+    if (!listEl) return;
+    listEl.innerHTML = `
+      <div class="notice-box err">
+        ${esc(message || 'Impossible de charger vos données pour le moment.')}
+        <div class="mt-12"><button type="button" class="auth-pill primary" id="retryAccountInit">Réessayer</button></div>
+      </div>`;
+    const retryBtn = document.getElementById('retryAccountInit');
+    if (retryBtn) retryBtn.onclick = () => init();
+  }
+
   async function init() {
+    let me;
     try {
-      const me = await api('/api/auth/me');
-      if (!me.authenticated || !me.customer) {
+      me = await api('/api/auth/me');
+    } catch (err) {
+      if (err && err.status === 401) {
         window.location.replace('/login?redirect=account');
         return;
       }
-      customer = me.customer;
-      setCsrfToken(me.csrfToken);
+      showInitError(err?.message || 'Erreur de connexion au serveur.');
+      return;
+    }
 
+    if (!me || !me.authenticated || !me.customer) {
+      window.location.replace('/login?redirect=account');
+      return;
+    }
+
+    customer = me.customer;
+    setCsrfToken(me.csrfToken);
+
+    try {
       const [wilData, ordData, addrData] = await Promise.all([
         api('/api/wilayas'),
         api('/api/orders'),
@@ -360,8 +384,13 @@
       renderAddresses();
       resetAddressForm();
       bindEvents();
-    } catch {
-      window.location.replace('/login?redirect=account');
+    } catch (err) {
+      if (err && err.status === 401) {
+        window.location.replace('/login?redirect=account');
+        return;
+      }
+      renderProfile();
+      showInitError(err?.message || 'Erreur lors du chargement de votre compte.');
     }
   }
 
